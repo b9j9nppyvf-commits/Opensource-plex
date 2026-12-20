@@ -26,8 +26,9 @@ object PlexTranscoder {
     /**
      * Resolves the optimal Plex stream URL for [track] under [quality].
      * - `MAXIMUM` always direct-plays the original file.
-     * - If the track's native bitrate is already <= target bitrate and not lossless, direct-plays to avoid transcoding loss.
-     * - Otherwise constructs a Plex Universal Transcoder URL (HLS Opus or progressive MP3).
+     * - If the track's native bitrate is already <= target bitrate and not lossless, direct-plays.
+     * - Otherwise constructs a Plex Universal Transcoder progressive HTTP URL (`start.ogg` for Opus,
+     *   `start.mp3` for MP3) with all required `X-Plex-*` client/profile parameters.
      */
     fun buildStreamUrl(
         server: PlexServerConfig,
@@ -52,51 +53,39 @@ object PlexTranscoder {
         val encodedToken = URLEncoder.encode(server.accessToken, "UTF-8")
         val encodedClientId = URLEncoder.encode(clientIdentifier, "UTF-8")
 
-        return when (targetCodec) {
-            "opus" -> {
-                val profileExtra = URLEncoder.encode(
-                    "add-transcode-target(type=musicProfile&context=streaming&protocol=hls&container=mpegts&audioCodec=opus)",
-                    "UTF-8"
-                )
-                "$base/music/:/transcode/universal/start.m3u8" +
-                    "?path=$encodedPath" +
-                    "&protocol=hls" +
-                    "&mediaIndex=0" +
-                    "&partIndex=0" +
-                    "&musicBitrate=$targetBitrate" +
-                    "&maxAudioBitrate=$targetBitrate" +
-                    "&directPlay=0" +
-                    "&directStream=0" +
-                    "&directStreamAudio=0" +
-                    "&hasMDE=1" +
-                    "&session=$sessionId" +
-                    "&X-Plex-Client-Profile-Extra=$profileExtra" +
-                    "&X-Plex-Client-Identifier=$encodedClientId" +
-                    "&X-Plex-Token=$encodedToken"
-            }
+        val isOpus = targetCodec == "opus"
+        val endpoint = if (isOpus) "start.ogg" else "start.mp3"
+        val container = if (isOpus) "ogg" else "mp3"
+        val profileExtra = URLEncoder.encode(
+            "add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=$container&audioCodec=$targetCodec)",
+            "UTF-8"
+        )
 
-            else -> {
-                // Progressive MP3 transcode works seamlessly for both streaming and offline downloads
-                "$base/music/:/transcode/universal/start.mp3" +
-                    "?path=$encodedPath" +
-                    "&mediaIndex=0" +
-                    "&partIndex=0" +
-                    "&musicBitrate=$targetBitrate" +
-                    "&maxAudioBitrate=$targetBitrate" +
-                    "&directPlay=0" +
-                    "&directStream=0" +
-                    "&directStreamAudio=0" +
-                    "&hasMDE=1" +
-                    "&session=$sessionId" +
-                    "&X-Plex-Client-Identifier=$encodedClientId" +
-                    "&X-Plex-Token=$encodedToken"
-            }
-        }
+        return "$base/music/:/transcode/universal/$endpoint" +
+            "?path=$encodedPath" +
+            "&protocol=http" +
+            "&mediaIndex=0" +
+            "&partIndex=0" +
+            "&musicBitrate=$targetBitrate" +
+            "&maxAudioBitrate=$targetBitrate" +
+            "&audioBitrate=$targetBitrate" +
+            "&directPlay=0" +
+            "&directStream=0" +
+            "&directStreamAudio=0" +
+            "&hasMDE=1" +
+            "&session=$sessionId" +
+            "&X-Plex-Product=Sonica" +
+            "&X-Plex-Version=0.2.5" +
+            "&X-Plex-Platform=Android" +
+            "&X-Plex-Device=Android" +
+            "&X-Plex-Client-Profile-Name=Generic" +
+            "&X-Plex-Client-Profile-Extra=$profileExtra" +
+            "&X-Plex-Client-Identifier=$encodedClientId" +
+            "&X-Plex-Token=$encodedToken"
     }
 
     /**
      * Builds a progressive file URL suitable for offline downloads.
-     * Uses Direct Play for MAXIMUM, or progressive MP3 transcode when a bitrate cap is chosen.
      */
     fun buildDownloadUrl(
         server: PlexServerConfig,
@@ -105,12 +94,6 @@ object PlexTranscoder {
         quality: StreamQuality
     ): String {
         if (quality == StreamQuality.MAXIMUM) return track.streamUrl
-        // For single-file offline caching, progressive MP3 at the requested bitrate is universally playable offline
-        val mp3Equivalent = when (quality) {
-            StreamQuality.OPUS_256, StreamQuality.MP3_320 -> StreamQuality.MP3_320
-            StreamQuality.OPUS_192, StreamQuality.MP3_192 -> StreamQuality.MP3_192
-            else -> StreamQuality.MP3_128
-        }
-        return buildStreamUrl(server, clientIdentifier, track, mp3Equivalent)
+        return buildStreamUrl(server, clientIdentifier, track, quality)
     }
 }

@@ -51,12 +51,15 @@ class PlexTranscoderTest {
     }
 
     @Test
-    fun buildStreamUrl_transcodesFlacToOpusHls() {
+    fun buildStreamUrl_transcodesFlacToOpusHttpOgg() {
         val t = track("flac", 1100)
         val url = PlexTranscoder.buildStreamUrl(server, "client-1", t, StreamQuality.OPUS_128, sessionId = "s1")
-        assertTrue(url.contains("/music/:/transcode/universal/start.m3u8"))
+        assertTrue(url.contains("/music/:/transcode/universal/start.ogg"))
+        assertTrue(url.contains("protocol=http"))
         assertTrue(url.contains("musicBitrate=128"))
         assertTrue(url.contains("audioCodec%3Dopus"))
+        assertTrue(url.contains("X-Plex-Platform=Android"))
+        assertTrue(url.contains("X-Plex-Product=Sonica"))
     }
 
     @Test

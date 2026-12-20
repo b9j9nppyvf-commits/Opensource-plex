@@ -81,6 +81,13 @@ class SonicaMediaLibraryService : MediaLibraryService() {
         val container = (application as SonicaApplication).container
 
         val httpFactory = OkHttpDataSource.Factory(container.okHttpClient)
+            .setDefaultRequestProperties(
+                mapOf(
+                    "X-Plex-Product" to "Sonica",
+                    "X-Plex-Platform" to "Android",
+                    "X-Plex-Client-Profile-Name" to "Generic"
+                )
+            )
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
@@ -138,6 +145,23 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             ) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                     sweetFadeController.cancelActiveFade()
+                }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                // If a transcoded stream fails on the server, automatically fall back to Direct Play
+                val idx = player.currentMediaItemIndex
+                if (idx !in 0 until player.mediaItemCount) return
+                val currentItem = player.getMediaItemAt(idx)
+                val currentUri = currentItem.localConfiguration?.uri?.toString().orEmpty()
+                if (currentUri.contains("/transcode/universal/")) {
+                    val track = MediaItemMapper.fromMediaItem(currentItem)
+                    if (track.streamUrl.isNotBlank() && track.streamUrl != currentUri) {
+                        val directItem = MediaItemMapper.toMediaItem(track, track.streamUrl)
+                        player.replaceMediaItem(idx, directItem)
+                        player.prepare()
+                        player.play()
+                    }
                 }
             }
         })
