@@ -21,10 +21,15 @@ enum class LoudnessMode {
 }
 
 enum class GuestDjMode(val label: String, val subtitle: String) {
-    OFF("Off", "Standard queue order"),
-    STRETCH("DJ Stretch", "Sonic Adventure bridges between tracks"),
-    FREEZE("DJ Freeze", "Locks onto the current track's sonic vibe"),
-    DOPPELGANGER("DJ Doppelgänger", "Interleaves sonically similar tracks")
+    OFF("Off", "Play queue as-is"),
+    STRETCH("DJ Stretch", "Sonic Adventure bridges between every pair of tracks"),
+    FREEZE("DJ Freeze", "Locks onto the current track's sonic vibe endlessly"),
+    DOPPELGANGER("DJ Doppelgänger", "Follows each track with a sonically similar track by another artist"),
+    TWOFER("DJ Twofer", "Plays a second popular track from the same artist after each song"),
+    GROUPIE("DJ Groupie", "Follows each track with a track from a sonically similar artist"),
+    SIDEKICK("DJ Sidekick", "Follows each track with a song from a sonically similar album"),
+    CONTENDER("DJ Contender", "Interleaves top tracks from artists in your sonic neighborhood"),
+    GEMINI("DJ Gemini", "Pairs each track with a close sonic twin from a different album")
 }
 
 data class UserSession(

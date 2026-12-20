@@ -403,19 +403,21 @@ fun NowPlayingScreen(
 
     if (extras.showGuestDj) {
         ModalBottomSheet(onDismissRequest = { viewModel.setShowGuestDj(false) }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 32.dp),
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Guest DJs", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    text = "Sonic Analysis automatically shapes your queue as you listen.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                GuestDjMode.entries.forEach { mode ->
+                item {
+                    Text("Guest DJs", style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Your chosen DJ is remembered automatically and shapes your queue using Sonic Analysis.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                itemsIndexed(GuestDjMode.entries, key = { _, m -> m.name }) { _, mode ->
                     val selected = prefs.guestDjMode == mode
                     Surface(
                         onClick = {
