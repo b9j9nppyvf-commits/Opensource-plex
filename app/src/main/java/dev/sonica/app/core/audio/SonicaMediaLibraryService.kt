@@ -85,7 +85,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                 mapOf(
                     "X-Plex-Product" to "Sonica",
                     "X-Plex-Platform" to "Android",
-                    "X-Plex-Client-Profile-Name" to "Generic"
+                    "X-Plex-Client-Profile-Name" to "Android"
                 )
             )
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
@@ -149,12 +149,21 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                // If a transcoded stream fails on the server, automatically fall back to Direct Play
+                // If an Opus transcode fails, retry as MP3 transcode first before falling back to Direct Play
                 val idx = player.currentMediaItemIndex
                 if (idx !in 0 until player.mediaItemCount) return
                 val currentItem = player.getMediaItemAt(idx)
                 val currentUri = currentItem.localConfiguration?.uri?.toString().orEmpty()
-                if (currentUri.contains("/transcode/universal/")) {
+                if (currentUri.contains("/transcode/universal/start.ogg")) {
+                    val mp3Uri = currentUri
+                        .replace("/transcode/universal/start.ogg", "/transcode/universal/start.mp3")
+                        .replace("container%3Dogg", "container%3Dmp3")
+                        .replace("audioCodec%3Dopus", "audioCodec%3Dmp3")
+                    val track = MediaItemMapper.fromMediaItem(currentItem)
+                    player.replaceMediaItem(idx, MediaItemMapper.toMediaItem(track, mp3Uri))
+                    player.prepare()
+                    player.play()
+                } else if (currentUri.contains("/transcode/universal/")) {
                     val track = MediaItemMapper.fromMediaItem(currentItem)
                     if (track.streamUrl.isNotBlank() && track.streamUrl != currentUri) {
                         val directItem = MediaItemMapper.toMediaItem(track, track.streamUrl)

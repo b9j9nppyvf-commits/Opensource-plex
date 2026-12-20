@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 data class PlaybackUiState(
     val currentTrack: MusicTrack? = null,
@@ -40,6 +41,7 @@ data class PlaybackUiState(
 
 class PlaybackController(
     context: Context,
+    private val httpClient: OkHttpClient,
     private val sessionStore: SessionStore,
     private val offlineDownloadManager: OfflineDownloadManager,
     private val motionArtClient: AppleMusicMotionClient
@@ -102,11 +104,14 @@ class PlaybackController(
         val duration = mc.duration.takeIf { it > 0L } ?: currentTrack?.durationMs ?: 0L
         val currentUri = currentIdx.takeIf { it >= 0 }?.let { mc.getMediaItemAt(it).localConfiguration?.uri?.toString() }
 
+        val bitrateParam = currentUri?.let { Regex("""musicBitrate=(\d+)""").find(it)?.groupValues?.getOrNull(1) }
         val badge = when {
             currentUri == null -> null
             currentUri.startsWith("file://") -> "OFFLINE"
-            currentUri.contains("start.ogg") || currentUri.contains("start.m3u8") -> "OPUS TRANSCODE"
-            currentUri.contains("start.mp3") -> "MP3 TRANSCODE"
+            currentUri.contains("start.ogg") || currentUri.contains("start.m3u8") ->
+                if (bitrateParam != null) "OPUS ${bitrateParam}k TRANSCODE" else "OPUS TRANSCODE"
+            currentUri.contains("start.mp3") ->
+                if (bitrateParam != null) "MP3 ${bitrateParam}k TRANSCODE" else "MP3 TRANSCODE"
             else -> "DIRECT PLAY"
         }
 
@@ -132,20 +137,62 @@ class PlaybackController(
             val server = session.server
             val prefs = sessionStore.playbackPreferencesFlow.first()
             val quality = if (motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+            val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
 
-            val mediaItems = tracks.map { track ->
+            val mediaItems = tracks.mapIndexed { idx, track ->
                 val localUri = offlineDownloadManager.resolveLocalUri(track.ratingKey)
                 val uri = localUri ?: if (server != null) {
-                    PlexTranscoder.buildStreamUrl(server, session.clientIdentifier, track, quality)
+                    if (idx == safeIndex) {
+                        PlexTranscoder.resolveAndPrepareStreamUrl(httpClient, server, session.clientIdentifier, track, quality)
+                    } else {
+                        PlexTranscoder.buildStreamUrl(server, session.clientIdentifier, track, quality)
+                    }
                 } else {
                     track.streamUrl
                 }
                 MediaItemMapper.toMediaItem(track, uri)
             }
-            val safeIndex = startIndex.coerceIn(0, mediaItems.lastIndex)
             mc.setMediaItems(mediaItems, safeIndex, 0L)
             mc.prepare()
             mc.play()
+        }
+    }
+
+    /**
+     * Re-resolves the active queue's URLs when the user changes Wi-Fi/Cellular transcode quality
+     * and resumes at the exact current playback position.
+     */
+    fun reloadQualityForCurrentQueue() {
+        val mc = controller ?: return
+        val currentQueue = _state.value.queue
+        val currentIdx = _state.value.currentIndex
+        if (currentQueue.isEmpty() || currentIdx !in currentQueue.indices) return
+
+        val resumePosMs = mc.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = mc.isPlaying
+        scope.launch {
+            val session = sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            val prefs = sessionStore.playbackPreferencesFlow.first()
+            val quality = if (motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+
+            val mediaItems = currentQueue.mapIndexed { idx, track ->
+                val permanentOffline = if (offlineDownloadManager.isDownloaded(track.ratingKey)) {
+                    offlineDownloadManager.resolveLocalUri(track.ratingKey)
+                } else {
+                    null
+                }
+                val uri = permanentOffline ?: if (idx == currentIdx) {
+                    PlexTranscoder.resolveAndPrepareStreamUrl(httpClient, server, session.clientIdentifier, track, quality)
+                } else {
+                    PlexTranscoder.buildStreamUrl(server, session.clientIdentifier, track, quality)
+                }
+                MediaItemMapper.toMediaItem(track, uri)
+            }
+            mc.setMediaItems(mediaItems, currentIdx, resumePosMs)
+            mc.prepare()
+            if (wasPlaying) mc.play()
+            syncState(mc)
         }
     }
 

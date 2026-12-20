@@ -44,10 +44,17 @@ class PlexTranscoderTest {
     }
 
     @Test
-    fun buildStreamUrl_directPlaysWhenLossySourceAlreadyBelowCap() {
+    fun buildStreamUrl_directPlaysWhenSameLossyCodecAlreadyBelowCap() {
         val t = track("mp3", 128)
-        val url = PlexTranscoder.buildStreamUrl(server, "client-1", t, StreamQuality.OPUS_192)
+        val url = PlexTranscoder.buildStreamUrl(server, "client-1", t, StreamQuality.MP3_192)
         assertEquals(t.streamUrl, url)
+    }
+
+    @Test
+    fun buildStreamUrl_transcodesMp3ToOpusWhenCodecDiffers() {
+        val t = track("mp3", 128)
+        val url = PlexTranscoder.buildStreamUrl(server, "client-1", t, StreamQuality.OPUS_128, sessionId = "s1")
+        assertTrue(url.contains("/music/:/transcode/universal/start.ogg"))
     }
 
     @Test

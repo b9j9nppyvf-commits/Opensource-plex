@@ -48,6 +48,7 @@ class AppContainer(context: Context) {
 
     val playbackController = PlaybackController(
         context = appContext,
+        httpClient = okHttpClient,
         sessionStore = sessionStore,
         offlineDownloadManager = offlineDownloadManager,
         motionArtClient = motionArtClient

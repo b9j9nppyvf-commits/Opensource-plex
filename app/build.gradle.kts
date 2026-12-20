@@ -12,8 +12,8 @@ android {
         applicationId = "dev.sonica.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.2.5"
+        versionCode = 9
+        versionName = "0.2.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

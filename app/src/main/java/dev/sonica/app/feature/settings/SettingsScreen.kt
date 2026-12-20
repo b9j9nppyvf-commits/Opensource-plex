@@ -283,7 +283,10 @@ fun SettingsScreen(
             title = "Wi-Fi Streaming Quality",
             selected = prefs.wifiQuality,
             onSelect = { q ->
-                scope.launch { container.sessionStore.updatePlaybackPreferences { it.copy(wifiQuality = q) } }
+                scope.launch {
+                    container.sessionStore.updatePlaybackPreferences { it.copy(wifiQuality = q) }
+                    container.playbackController.reloadQualityForCurrentQueue()
+                }
                 activePicker = ActivePicker.NONE
             },
             onDismiss = { activePicker = ActivePicker.NONE }
@@ -293,7 +296,10 @@ fun SettingsScreen(
             title = "Cellular Streaming Quality",
             selected = prefs.cellularQuality,
             onSelect = { q ->
-                scope.launch { container.sessionStore.updatePlaybackPreferences { it.copy(cellularQuality = q) } }
+                scope.launch {
+                    container.sessionStore.updatePlaybackPreferences { it.copy(cellularQuality = q) }
+                    container.playbackController.reloadQualityForCurrentQueue()
+                }
                 activePicker = ActivePicker.NONE
             },
             onDismiss = { activePicker = ActivePicker.NONE }
