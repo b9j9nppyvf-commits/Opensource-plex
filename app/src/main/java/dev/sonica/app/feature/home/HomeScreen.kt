@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -142,6 +143,30 @@ fun HomeScreen(
             }
         }
 
+        val allRadioTags = (state.moodTags.take(10) + state.styleTags.take(10) + state.decadeTags.take(8))
+        if (allRadioTags.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Mood, Style & Decade Radios",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(allRadioTags, key = { "${it.filterKey}_${it.id}" }) { tag ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { viewModel.playTagRadio(tag) },
+                            label = { Text(tag.title) }
+                        )
+                    }
+                }
+            }
+        }
+
         if (state.recentAlbums.isNotEmpty()) {
             item {
                 Text(
@@ -206,6 +231,50 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .clickable { viewModel.playTracks(state.recentTracks, idx) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AsyncImage(
+                            model = track.thumbUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${track.artist} • ${track.album}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (state.mostPlayedTracks.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Most Played",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+            itemsIndexed(state.mostPlayedTracks.take(8), key = { i, t -> "top_${i}_${t.ratingKey}" }) { idx, track ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SonicaSurface),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clickable { viewModel.playTracks(state.mostPlayedTracks, idx) }
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),

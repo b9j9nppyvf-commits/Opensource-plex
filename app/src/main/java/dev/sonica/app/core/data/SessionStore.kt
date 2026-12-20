@@ -3,8 +3,11 @@ package dev.sonica.app.core.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.sonica.app.core.plex.StreamQuality
 import dev.sonica.app.core.plex.model.PlexServerConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -15,6 +18,13 @@ private val Context.dataStore by preferencesDataStore(name = "sonica_prefs")
 
 enum class LoudnessMode {
     TRACK, ALBUM, OFF
+}
+
+enum class GuestDjMode(val label: String, val subtitle: String) {
+    OFF("Off", "Standard queue order"),
+    STRETCH("DJ Stretch", "Sonic Adventure bridges between tracks"),
+    FREEZE("DJ Freeze", "Locks onto the current track's sonic vibe"),
+    DOPPELGANGER("DJ Doppelgänger", "Interleaves sonically similar tracks")
 }
 
 data class UserSession(
@@ -30,7 +40,16 @@ data class PlaybackPreferences(
     val loudnessMode: LoudnessMode = LoudnessMode.TRACK,
     val sweetFadesEnabled: Boolean = true,
     val animatedArtEnabled: Boolean = true,
-    val animatedArtWifiOnly: Boolean = false
+    val animatedArtWifiOnly: Boolean = false,
+    val wifiQuality: StreamQuality = StreamQuality.MAXIMUM,
+    val cellularQuality: StreamQuality = StreamQuality.OPUS_128,
+    val downloadQuality: StreamQuality = StreamQuality.MP3_192,
+    val precacheTrackCount: Int = 3,
+    val guestDjMode: GuestDjMode = GuestDjMode.OFF,
+    val eqEnabled: Boolean = false,
+    val eqPreampDb: Float = 0f,
+    val eqPresetName: String = "Flat",
+    val eqBandGainsDb: List<Float> = List(10) { 0f }
 )
 
 class SessionStore(private val context: Context) {
@@ -53,6 +72,15 @@ class SessionStore(private val context: Context) {
         val SWEET_FADES_ENABLED = booleanPreferencesKey("sweet_fades_enabled")
         val ANIMATED_ART_ENABLED = booleanPreferencesKey("animated_art_enabled")
         val ANIMATED_ART_WIFI_ONLY = booleanPreferencesKey("animated_art_wifi_only")
+        val WIFI_QUALITY = stringPreferencesKey("wifi_quality")
+        val CELLULAR_QUALITY = stringPreferencesKey("cellular_quality")
+        val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+        val PRECACHE_COUNT = intPreferencesKey("precache_count")
+        val GUEST_DJ_MODE = stringPreferencesKey("guest_dj_mode")
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val EQ_PREAMP_DB = floatPreferencesKey("eq_preamp_db")
+        val EQ_PRESET_NAME = stringPreferencesKey("eq_preset_name")
+        val EQ_BANDS_CSV = stringPreferencesKey("eq_bands_csv")
     }
 
     val sessionFlow: Flow<UserSession> = context.dataStore.data.map { prefs ->
@@ -84,14 +112,36 @@ class SessionStore(private val context: Context) {
     }
 
     val playbackPreferencesFlow: Flow<PlaybackPreferences> = context.dataStore.data.map { prefs ->
-        val mode = prefs[Keys.LOUDNESS_MODE]?.let {
-            runCatching { LoudnessMode.valueOf(it) }.getOrNull()
-        } ?: LoudnessMode.TRACK
+        val mode = prefs[Keys.LOUDNESS_MODE]?.let { runCatching { LoudnessMode.valueOf(it) }.getOrNull() }
+            ?: LoudnessMode.TRACK
+        val wifiQ = prefs[Keys.WIFI_QUALITY]?.let { runCatching { StreamQuality.valueOf(it) }.getOrNull() }
+            ?: StreamQuality.MAXIMUM
+        val cellQ = prefs[Keys.CELLULAR_QUALITY]?.let { runCatching { StreamQuality.valueOf(it) }.getOrNull() }
+            ?: StreamQuality.OPUS_128
+        val dlQ = prefs[Keys.DOWNLOAD_QUALITY]?.let { runCatching { StreamQuality.valueOf(it) }.getOrNull() }
+            ?: StreamQuality.MP3_192
+        val dj = prefs[Keys.GUEST_DJ_MODE]?.let { runCatching { GuestDjMode.valueOf(it) }.getOrNull() }
+            ?: GuestDjMode.OFF
+        val bands = prefs[Keys.EQ_BANDS_CSV]
+            ?.split(',')
+            ?.mapNotNull { it.toFloatOrNull() }
+            ?.takeIf { it.size == 10 }
+            ?: List(10) { 0f }
+
         PlaybackPreferences(
             loudnessMode = mode,
             sweetFadesEnabled = prefs[Keys.SWEET_FADES_ENABLED] ?: true,
             animatedArtEnabled = prefs[Keys.ANIMATED_ART_ENABLED] ?: true,
-            animatedArtWifiOnly = prefs[Keys.ANIMATED_ART_WIFI_ONLY] ?: false
+            animatedArtWifiOnly = prefs[Keys.ANIMATED_ART_WIFI_ONLY] ?: false,
+            wifiQuality = wifiQ,
+            cellularQuality = cellQ,
+            downloadQuality = dlQ,
+            precacheTrackCount = prefs[Keys.PRECACHE_COUNT] ?: 3,
+            guestDjMode = dj,
+            eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
+            eqPreampDb = prefs[Keys.EQ_PREAMP_DB] ?: 0f,
+            eqPresetName = prefs[Keys.EQ_PRESET_NAME] ?: "Flat",
+            eqBandGainsDb = bands
         )
     }
 
@@ -135,6 +185,15 @@ class SessionStore(private val context: Context) {
             prefs[Keys.SWEET_FADES_ENABLED] = updated.sweetFadesEnabled
             prefs[Keys.ANIMATED_ART_ENABLED] = updated.animatedArtEnabled
             prefs[Keys.ANIMATED_ART_WIFI_ONLY] = updated.animatedArtWifiOnly
+            prefs[Keys.WIFI_QUALITY] = updated.wifiQuality.name
+            prefs[Keys.CELLULAR_QUALITY] = updated.cellularQuality.name
+            prefs[Keys.DOWNLOAD_QUALITY] = updated.downloadQuality.name
+            prefs[Keys.PRECACHE_COUNT] = updated.precacheTrackCount
+            prefs[Keys.GUEST_DJ_MODE] = updated.guestDjMode.name
+            prefs[Keys.EQ_ENABLED] = updated.eqEnabled
+            prefs[Keys.EQ_PREAMP_DB] = updated.eqPreampDb
+            prefs[Keys.EQ_PRESET_NAME] = updated.eqPresetName
+            prefs[Keys.EQ_BANDS_CSV] = updated.eqBandGainsDb.joinToString(",")
         }
     }
 

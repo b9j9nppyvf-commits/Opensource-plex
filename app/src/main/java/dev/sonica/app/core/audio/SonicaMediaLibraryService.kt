@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -28,7 +29,9 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.sonica.app.MainActivity
 import dev.sonica.app.SonicaApplication
+import dev.sonica.app.core.data.GuestDjMode
 import dev.sonica.app.core.data.LoudnessMode
+import dev.sonica.app.core.plex.PlexTranscoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +61,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val eqProcessor = EqAudioProcessor()
     private val loudnessProcessor = LoudnessAudioProcessor()
 
     private lateinit var player: ExoPlayer
@@ -67,11 +71,17 @@ class SonicaMediaLibraryService : MediaLibraryService() {
     @Volatile
     private var currentLoudnessMode: LoudnessMode = LoudnessMode.TRACK
 
+    @Volatile
+    private var currentGuestDjMode: GuestDjMode = GuestDjMode.OFF
+
+    private var lastDjProcessedMediaId: String? = null
+
     override fun onCreate() {
         super.onCreate()
         val container = (application as SonicaApplication).container
 
-        val dataSourceFactory = OkHttpDataSource.Factory(container.okHttpClient)
+        val httpFactory = OkHttpDataSource.Factory(container.okHttpClient)
+        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
@@ -81,7 +91,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(loudnessProcessor))
+                    .setAudioProcessors(arrayOf(eqProcessor, loudnessProcessor))
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
@@ -113,6 +123,8 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 applyLoudnessForCurrentItem(mediaItem)
                 reportTimeline("playing")
+                runGuestDjIfEnabled(mediaItem)
+                triggerQueuePrecache()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -130,11 +142,17 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             }
         })
 
-        // Observe playback preferences (loudness mode & Sweet Fades toggle)
+        // Observe playback preferences (EQ, loudness mode, Sweet Fades, Guest DJ)
         serviceScope.launch {
             container.sessionStore.playbackPreferencesFlow.collect { prefs ->
                 currentLoudnessMode = prefs.loudnessMode
+                currentGuestDjMode = prefs.guestDjMode
                 sweetFadeController.enabled = prefs.sweetFadesEnabled
+                eqProcessor.updateSettings(
+                    enabled = prefs.eqEnabled,
+                    preampDb = prefs.eqPreampDb,
+                    bandGains = prefs.eqBandGainsDb
+                )
                 applyLoudnessForCurrentItem(player.currentMediaItem)
             }
         }
@@ -182,6 +200,78 @@ class SonicaMediaLibraryService : MediaLibraryService() {
         val track = MediaItemMapper.fromMediaItem(mediaItem)
         val linearGain = LoudnessMath.computeLinearGain(track.audioProfile, currentLoudnessMode)
         loudnessProcessor.setTargetGain(linearGain)
+    }
+
+    private fun runGuestDjIfEnabled(mediaItem: MediaItem?) {
+        val mode = currentGuestDjMode
+        if (mode == GuestDjMode.OFF || mediaItem == null) return
+        if (lastDjProcessedMediaId == mediaItem.mediaId) return
+        lastDjProcessedMediaId = mediaItem.mediaId
+
+        val container = (application as SonicaApplication).container
+        val currentIndex = player.currentMediaItemIndex
+        val currentTrack = MediaItemMapper.fromMediaItem(mediaItem)
+        val nextTrack = if (currentIndex + 1 in 0 until player.mediaItemCount) {
+            MediaItemMapper.fromMediaItem(player.getMediaItemAt(currentIndex + 1))
+        } else {
+            null
+        }
+        val existingKeys = buildSet {
+            for (i in 0 until player.mediaItemCount) {
+                add(player.getMediaItemAt(i).mediaId)
+            }
+        }
+
+        serviceScope.launch {
+            val session = container.sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            val prefs = container.sessionStore.playbackPreferencesFlow.first()
+            val quality = if (container.motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+
+            val insertions = container.guestDjEngine.generateInsertions(
+                mode = mode,
+                server = server,
+                clientIdentifier = session.clientIdentifier,
+                currentTrack = currentTrack,
+                nextTrack = nextTrack,
+                existingQueueKeys = existingKeys
+            )
+            if (insertions.isEmpty()) return@launch
+
+            val mediaItems = insertions.map { track ->
+                val localUri = container.offlineDownloadManager.resolveLocalUri(track.ratingKey)
+                val uri = localUri ?: PlexTranscoder.buildStreamUrl(server, session.clientIdentifier, track, quality)
+                MediaItemMapper.toMediaItem(track, uri)
+            }
+            val insertAt = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
+            player.addMediaItems(insertAt, mediaItems)
+        }
+    }
+
+    private fun triggerQueuePrecache() {
+        val container = (application as SonicaApplication).container
+        val currentIdx = player.currentMediaItemIndex
+        if (currentIdx < 0) return
+        val queue = buildList(player.mediaItemCount) {
+            for (i in 0 until player.mediaItemCount) {
+                add(MediaItemMapper.fromMediaItem(player.getMediaItemAt(i)))
+            }
+        }
+        serviceScope.launch(Dispatchers.IO) {
+            val session = container.sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            val prefs = container.sessionStore.playbackPreferencesFlow.first()
+            if (prefs.precacheTrackCount <= 0) return@launch
+            val quality = if (container.motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+            container.offlineDownloadManager.precacheUpcoming(
+                server = server,
+                clientIdentifier = session.clientIdentifier,
+                queue = queue,
+                currentIndex = currentIdx,
+                count = prefs.precacheTrackCount,
+                quality = quality
+            )
+        }
     }
 
     private fun reportTimeline(state: String) {

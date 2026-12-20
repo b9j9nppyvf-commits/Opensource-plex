@@ -33,6 +33,7 @@ import dev.sonica.app.feature.auth.AuthViewModel
 import dev.sonica.app.feature.home.HomeScreen
 import dev.sonica.app.feature.home.HomeViewModel
 import dev.sonica.app.feature.library.AlbumDetailScreen
+import dev.sonica.app.feature.library.ArtistDetailScreen
 import dev.sonica.app.feature.library.LibraryScreen
 import dev.sonica.app.feature.library.LibraryViewModel
 import dev.sonica.app.feature.player.MiniPlayerBar
@@ -87,6 +88,7 @@ private fun SonicaRoot(container: AppContainer) {
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var showingAlbumDetail by remember { mutableStateOf(false) }
+    var showingArtistDetail by remember { mutableStateOf(false) }
     var showingNowPlaying by remember { mutableStateOf(false) }
 
     if (showingNowPlaying && playbackState.currentTrack != null) {
@@ -117,9 +119,10 @@ private fun SonicaRoot(container: AppContainer) {
                     )
                     items.forEach { (tab, icon) ->
                         NavigationBarItem(
-                            selected = currentTab == tab && !showingAlbumDetail,
+                            selected = currentTab == tab && !showingAlbumDetail && !showingArtistDetail,
                             onClick = {
                                 showingAlbumDetail = false
+                                showingArtistDetail = false
                                 currentTab = tab
                             },
                             icon = { Icon(icon, contentDescription = tab.label) },
@@ -143,6 +146,18 @@ private fun SonicaRoot(container: AppContainer) {
                         libraryViewModel.loadAlbumDetail(album)
                     }
                 )
+            } else if (showingArtistDetail) {
+                ArtistDetailScreen(
+                    viewModel = libraryViewModel,
+                    onBack = { showingArtistDetail = false },
+                    onAlbumClick = { album ->
+                        libraryViewModel.loadAlbumDetail(album)
+                        showingAlbumDetail = true
+                    },
+                    onSimilarArtistClick = { artist ->
+                        libraryViewModel.loadArtistDetail(artist)
+                    }
+                )
             } else {
                 when (currentTab) {
                     MainTab.HOME -> HomeScreen(
@@ -158,6 +173,10 @@ private fun SonicaRoot(container: AppContainer) {
                         onAlbumClick = { album ->
                             libraryViewModel.loadAlbumDetail(album)
                             showingAlbumDetail = true
+                        },
+                        onArtistClick = { artist ->
+                            libraryViewModel.loadArtistDetail(artist)
+                            showingArtistDetail = true
                         }
                     )
 

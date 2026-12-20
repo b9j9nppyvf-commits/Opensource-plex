@@ -3,12 +3,15 @@ package dev.sonica.app.core.audio
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
+import dev.sonica.app.core.artwork.AppleMusicMotionClient
+import dev.sonica.app.core.data.SessionStore
+import dev.sonica.app.core.offline.OfflineDownloadManager
+import dev.sonica.app.core.plex.PlexTranscoder
 import dev.sonica.app.core.plex.model.MusicTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -30,10 +34,16 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
-    val repeatMode: Int = Player.REPEAT_MODE_OFF
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val activeStreamBadge: String? = null
 )
 
-class PlaybackController(context: Context) {
+class PlaybackController(
+    context: Context,
+    private val sessionStore: SessionStore,
+    private val offlineDownloadManager: OfflineDownloadManager,
+    private val motionArtClient: AppleMusicMotionClient
+) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -66,7 +76,7 @@ class PlaybackController(context: Context) {
     private fun startPositionTicker() {
         scope.launch {
             while (isActive) {
-                delay(250L)
+                delay(200L)
                 val mc = controller ?: continue
                 if (mc.isPlaying) {
                     _state.update {
@@ -90,6 +100,15 @@ class PlaybackController(context: Context) {
         val currentIdx = mc.currentMediaItemIndex.takeIf { it in queue.indices } ?: -1
         val currentTrack = queue.getOrNull(currentIdx)
         val duration = mc.duration.takeIf { it > 0L } ?: currentTrack?.durationMs ?: 0L
+        val currentUri = currentIdx.takeIf { it >= 0 }?.let { mc.getMediaItemAt(it).localConfiguration?.uri?.toString() }
+
+        val badge = when {
+            currentUri == null -> null
+            currentUri.startsWith("file://") -> "OFFLINE"
+            currentUri.contains("start.m3u8") -> "OPUS TRANSCODE"
+            currentUri.contains("start.mp3") -> "MP3 TRANSCODE"
+            else -> "DIRECT PLAY"
+        }
 
         _state.value = PlaybackUiState(
             currentTrack = currentTrack,
@@ -100,24 +119,52 @@ class PlaybackController(context: Context) {
             positionMs = mc.currentPosition.coerceAtLeast(0L),
             durationMs = duration,
             shuffleEnabled = mc.shuffleModeEnabled,
-            repeatMode = mc.repeatMode
+            repeatMode = mc.repeatMode,
+            activeStreamBadge = badge
         )
     }
 
     fun playTracks(tracks: List<MusicTrack>, startIndex: Int = 0) {
         val mc = controller ?: return
         if (tracks.isEmpty()) return
-        val mediaItems = tracks.map(MediaItemMapper::toMediaItem)
-        val safeIndex = startIndex.coerceIn(0, mediaItems.lastIndex)
-        mc.setMediaItems(mediaItems, safeIndex, 0L)
-        mc.prepare()
-        mc.play()
+        scope.launch {
+            val session = sessionStore.sessionFlow.first()
+            val server = session.server
+            val prefs = sessionStore.playbackPreferencesFlow.first()
+            val quality = if (motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+
+            val mediaItems = tracks.map { track ->
+                val localUri = offlineDownloadManager.resolveLocalUri(track.ratingKey)
+                val uri = localUri ?: if (server != null) {
+                    PlexTranscoder.buildStreamUrl(server, session.clientIdentifier, track, quality)
+                } else {
+                    track.streamUrl
+                }
+                MediaItemMapper.toMediaItem(track, uri)
+            }
+            val safeIndex = startIndex.coerceIn(0, mediaItems.lastIndex)
+            mc.setMediaItems(mediaItems, safeIndex, 0L)
+            mc.prepare()
+            mc.play()
+        }
     }
 
     fun playNext(track: MusicTrack) {
         val mc = controller ?: return
-        val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
-        mc.addMediaItem(insertIndex, MediaItemMapper.toMediaItem(track))
+        scope.launch {
+            val session = sessionStore.sessionFlow.first()
+            val server = session.server
+            val prefs = sessionStore.playbackPreferencesFlow.first()
+            val quality = if (motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+            val localUri = offlineDownloadManager.resolveLocalUri(track.ratingKey)
+            val uri = localUri ?: if (server != null) {
+                PlexTranscoder.buildStreamUrl(server, session.clientIdentifier, track, quality)
+            } else {
+                track.streamUrl
+            }
+            val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
+            mc.addMediaItem(insertIndex, MediaItemMapper.toMediaItem(track, uri))
+        }
     }
 
     fun jumpToQueueIndex(index: Int) {

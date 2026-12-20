@@ -10,6 +10,7 @@ import dev.sonica.app.core.plex.model.MusicTrack
 import dev.sonica.app.core.plex.model.PlexContainerResponse
 import dev.sonica.app.core.plex.model.PlexMetadataDto
 import dev.sonica.app.core.plex.model.PlexServerConfig
+import dev.sonica.app.core.plex.model.PlexTagItem
 import dev.sonica.app.core.plex.model.SonicStation
 import dev.sonica.app.core.plex.model.TrackAudioProfile
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +116,79 @@ class PlexMediaClient(
     ): List<MusicAlbum> {
         val path = "/library/metadata/$artistRatingKey/children"
         return getContainer(server, clientIdentifier, path).mediaContainer.metadata.map { it.toAlbum(server) }
+    }
+
+    suspend fun getArtistTopTracks(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        artistRatingKey: String,
+        limit: Int = 10
+    ): List<MusicTrack> {
+        val path = "/library/sections/${server.sectionId}/all?type=10&artist.id=$artistRatingKey&sort=ratingCount:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=$limit"
+        return getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
+    }
+
+    suspend fun getMostPlayedTracks(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        limit: Int = 20
+    ): List<MusicTrack> {
+        val path = "/library/sections/${server.sectionId}/all?type=10&sort=viewCount:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=$limit"
+        return getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
+    }
+
+    suspend fun getTags(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        tagType: String // "mood", "style", "decade"
+    ): List<PlexTagItem> {
+        val path = "/library/sections/${server.sectionId}/$tagType?type=10"
+        return getContainer(server, clientIdentifier, path).mediaContainer.directories
+            .filter { it.key.isNotBlank() && it.title.isNotBlank() }
+            .take(24)
+            .map { PlexTagItem(id = it.key, title = it.title, filterKey = tagType) }
+    }
+
+    suspend fun getTracksByTag(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        tag: PlexTagItem,
+        limit: Int = 40
+    ): List<MusicTrack> {
+        val path = "/library/sections/${server.sectionId}/all?type=10&${tag.filterKey}=${tag.id}&sort=random&X-Plex-Container-Start=0&X-Plex-Container-Size=$limit"
+        return getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
+    }
+
+    /**
+     * Fetches Plex audio levels for a track's audio stream (`/library/streams/{id}/levels`)
+     * with fallback to `/loudness`, returning normalized waveform bar amplitudes (`0.1..1.0`).
+     */
+    suspend fun fetchTrackWaveformLevels(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        audioStreamId: Long?,
+        bars: Int = 72
+    ): List<Float> = withContext(Dispatchers.IO) {
+        if (audioStreamId == null || audioStreamId <= 0L) return@withContext emptyList()
+        val base = server.baseUrl.trimEnd('/')
+
+        for (endpoint in listOf("levels", "loudness")) {
+            val url = "$base/library/streams/$audioStreamId/$endpoint?subsample=$bars"
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .addPlexHeaders(clientIdentifier, server.accessToken)
+                .build()
+            val parsed = runCatching {
+                httpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use emptyList()
+                    val body = res.body?.string().orEmpty()
+                    WaveformLevelsParser.parse(body, targetBars = bars)
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return@withContext parsed
+        }
+        emptyList()
     }
 
     suspend fun getAlbumTracks(
@@ -456,6 +530,7 @@ class PlexMediaClient(
         val lyricsStream = firstPart.streams.firstOrNull { it.streamType == 4 }
 
         val profile = TrackAudioProfile(
+            audioStreamId = audioStream?.id?.takeIf { it > 0L },
             gainDb = audioStream?.gain?.toFloatOrNull(),
             albumGainDb = audioStream?.albumGain?.toFloatOrNull(),
             peak = audioStream?.peak?.toFloatOrNull(),

@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import dev.sonica.app.core.plex.RampParser
 import dev.sonica.app.core.plex.model.MusicTrack
 import dev.sonica.app.core.plex.model.TrackAudioProfile
@@ -16,6 +17,7 @@ object MediaItemMapper {
     const val EXTRA_THUMB_URL = "sonica.thumbUrl"
     const val EXTRA_LYRICS_KEY = "sonica.lyricsKey"
     const val EXTRA_LYRICS_FORMAT = "sonica.lyricsFormat"
+    const val EXTRA_AUDIO_STREAM_ID = "sonica.audioStreamId"
     const val EXTRA_GAIN_DB = "sonica.gainDb"
     const val EXTRA_ALBUM_GAIN_DB = "sonica.albumGainDb"
     const val EXTRA_PEAK = "sonica.peak"
@@ -31,7 +33,7 @@ object MediaItemMapper {
     const val EXTRA_SONIC_DISTANCE = "sonica.sonicDistance"
     const val EXTRA_USER_RATING = "sonica.userRating"
 
-    fun toMediaItem(track: MusicTrack): MediaItem {
+    fun toMediaItem(track: MusicTrack, resolvedUri: String = track.streamUrl): MediaItem {
         val extras = Bundle().apply {
             putString(EXTRA_RATING_KEY, track.ratingKey)
             track.albumRatingKey?.let { putString(EXTRA_ALBUM_KEY, it) }
@@ -45,6 +47,7 @@ object MediaItemMapper {
             track.userRating?.let { putFloat(EXTRA_USER_RATING, it) }
 
             val p = track.audioProfile
+            p.audioStreamId?.let { putLong(EXTRA_AUDIO_STREAM_ID, it) }
             p.gainDb?.let { putFloat(EXTRA_GAIN_DB, it) }
             p.albumGainDb?.let { putFloat(EXTRA_ALBUM_GAIN_DB, it) }
             p.peak?.let { putFloat(EXTRA_PEAK, it) }
@@ -76,17 +79,22 @@ object MediaItemMapper {
             .setExtras(extras)
             .build()
 
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setMediaId(track.ratingKey)
-            .setUri(track.streamUrl)
+            .setUri(resolvedUri)
             .setMediaMetadata(metadata)
-            .build()
+
+        if (resolvedUri.contains(".m3u8", ignoreCase = true)) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+        return builder.build()
     }
 
     fun fromMediaItem(item: MediaItem): MusicTrack {
         val meta = item.mediaMetadata
         val extras = meta.extras ?: Bundle.EMPTY
         val profile = TrackAudioProfile(
+            audioStreamId = if (extras.containsKey(EXTRA_AUDIO_STREAM_ID)) extras.getLong(EXTRA_AUDIO_STREAM_ID) else null,
             gainDb = if (extras.containsKey(EXTRA_GAIN_DB)) extras.getFloat(EXTRA_GAIN_DB) else null,
             albumGainDb = if (extras.containsKey(EXTRA_ALBUM_GAIN_DB)) extras.getFloat(EXTRA_ALBUM_GAIN_DB) else null,
             peak = if (extras.containsKey(EXTRA_PEAK)) extras.getFloat(EXTRA_PEAK) else null,

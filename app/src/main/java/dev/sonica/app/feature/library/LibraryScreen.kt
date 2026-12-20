@@ -48,13 +48,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dev.sonica.app.core.plex.model.MusicAlbum
+import dev.sonica.app.core.plex.model.MusicArtist
 import dev.sonica.app.ui.theme.SonicaAmber
 import dev.sonica.app.ui.theme.SonicaSurface
 
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
-    onAlbumClick: (MusicAlbum) -> Unit
+    onAlbumClick: (MusicAlbum) -> Unit,
+    onArtistClick: (MusicArtist) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -234,7 +236,9 @@ fun LibraryScreen(
                         Card(
                             colors = CardDefaults.cardColors(containerColor = SonicaSurface),
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onArtistClick(artist) }
                         ) {
                             Row(
                                 modifier = Modifier

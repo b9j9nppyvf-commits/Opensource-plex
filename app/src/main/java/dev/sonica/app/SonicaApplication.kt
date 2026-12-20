@@ -6,8 +6,10 @@ import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import dev.sonica.app.core.artwork.AppleMusicMotionClient
 import dev.sonica.app.core.artwork.MotionArtworkCacheDb
+import dev.sonica.app.core.audio.GuestDjEngine
 import dev.sonica.app.core.audio.PlaybackController
 import dev.sonica.app.core.data.SessionStore
+import dev.sonica.app.core.offline.OfflineDownloadManager
 import dev.sonica.app.core.plex.PlexAuthClient
 import dev.sonica.app.core.plex.PlexMediaClient
 import kotlinx.serialization.json.Json
@@ -38,11 +40,18 @@ class AppContainer(context: Context) {
     val sessionStore = SessionStore(appContext)
     val plexAuthClient = PlexAuthClient(okHttpClient, json)
     val plexMediaClient = PlexMediaClient(okHttpClient, json)
+    val guestDjEngine = GuestDjEngine(plexMediaClient)
+    val offlineDownloadManager = OfflineDownloadManager(appContext, okHttpClient)
 
     private val motionCacheDb = MotionArtworkCacheDb(appContext)
     val motionArtClient = AppleMusicMotionClient(appContext, okHttpClient, json, motionCacheDb)
 
-    val playbackController = PlaybackController(appContext)
+    val playbackController = PlaybackController(
+        context = appContext,
+        sessionStore = sessionStore,
+        offlineDownloadManager = offlineDownloadManager,
+        motionArtClient = motionArtClient
+    )
 }
 
 class SonicaApplication : Application() {

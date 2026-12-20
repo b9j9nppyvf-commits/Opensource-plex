@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
@@ -55,7 +57,10 @@ fun AlbumDetailScreen(
     onSimilarAlbumClick: (MusicAlbum) -> Unit
 ) {
     val state by viewModel.albumDetail.collectAsStateWithLifecycle()
+    val offline by viewModel.offlineState.collectAsStateWithLifecycle()
     val album = state.album
+    val allDownloaded = state.tracks.isNotEmpty() && state.tracks.all { it.ratingKey in offline.downloadedTracks }
+    val isDownloading = state.tracks.any { it.ratingKey in offline.activeDownloadKeys }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -129,6 +134,16 @@ fun AlbumDetailScreen(
                             Icon(Icons.Rounded.Shuffle, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("Shuffle")
+                        }
+                        IconButton(
+                            onClick = viewModel::downloadCurrentAlbum,
+                            enabled = state.tracks.isNotEmpty() && !allDownloaded && !isDownloading
+                        ) {
+                            Icon(
+                                imageVector = if (allDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                                contentDescription = if (allDownloaded) "Downloaded" else "Download Album",
+                                tint = if (allDownloaded) SonicaAmber else MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }

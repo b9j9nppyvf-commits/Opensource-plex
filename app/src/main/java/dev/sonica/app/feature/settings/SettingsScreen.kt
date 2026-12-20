@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -30,12 +33,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sonica.app.AppContainer
+import dev.sonica.app.core.data.GuestDjMode
 import dev.sonica.app.core.data.LoudnessMode
 import dev.sonica.app.core.data.PlaybackPreferences
 import dev.sonica.app.core.data.UserSession
+import dev.sonica.app.core.plex.StreamQuality
 import dev.sonica.app.ui.theme.SonicaAmber
 import dev.sonica.app.ui.theme.SonicaSurface
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -44,6 +50,7 @@ fun SettingsScreen(
 ) {
     val session by container.sessionStore.sessionFlow.collectAsStateWithLifecycle(initialValue = UserSession())
     val prefs by container.sessionStore.playbackPreferencesFlow.collectAsStateWithLifecycle(initialValue = PlaybackPreferences())
+    val offline by container.offlineDownloadManager.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     LazyColumn(
@@ -72,6 +79,7 @@ fun SettingsScreen(
             }
         }
 
+        // Plexamp-style Music Quality & Transcoding
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SonicaSurface),
@@ -79,7 +87,62 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Audio Engine", style = MaterialTheme.typography.titleMedium, color = SonicaAmber)
+                    Text("Music Quality & Transcoding", style = MaterialTheme.typography.titleMedium, color = SonicaAmber)
+
+                    QualitySelectorRow(
+                        title = "Wi-Fi Streaming",
+                        selected = prefs.wifiQuality,
+                        onSelect = { q ->
+                            scope.launch { container.sessionStore.updatePlaybackPreferences { it.copy(wifiQuality = q) } }
+                        }
+                    )
+
+                    QualitySelectorRow(
+                        title = "Cellular Streaming",
+                        selected = prefs.cellularQuality,
+                        onSelect = { q ->
+                            scope.launch { container.sessionStore.updatePlaybackPreferences { it.copy(cellularQuality = q) } }
+                        }
+                    )
+
+                    QualitySelectorRow(
+                        title = "Offline Downloads",
+                        selected = prefs.downloadQuality,
+                        onSelect = { q ->
+                            scope.launch { container.sessionStore.updatePlaybackPreferences { it.copy(downloadQuality = q) } }
+                        }
+                    )
+
+                    Text("Queue Pre-caching (Next N Tracks)", style = MaterialTheme.typography.bodyMedium)
+                    val counts = listOf(0, 2, 3, 5, 10)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        counts.forEachIndexed { idx, count ->
+                            SegmentedButton(
+                                selected = prefs.precacheTrackCount == count,
+                                onClick = {
+                                    scope.launch {
+                                        container.sessionStore.updatePlaybackPreferences { it.copy(precacheTrackCount = count) }
+                                    }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = counts.size)
+                            ) {
+                                Text(if (count == 0) "Off" else "$count")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Audio Engine & Guest DJ
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SonicaSurface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Audio Engine & Guest DJs", style = MaterialTheme.typography.titleMedium, color = SonicaAmber)
 
                     Text("Loudness Leveling (EBU R128)", style = MaterialTheme.typography.bodyMedium)
                     val modes = listOf(
@@ -113,10 +176,37 @@ fun SettingsScreen(
                             }
                         }
                     )
+
+                    SettingToggleRow(
+                        title = "10-Band Equalizer (${prefs.eqPresetName})",
+                        subtitle = "Adjust full bands and presets from Now Playing → EQ",
+                        checked = prefs.eqEnabled,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                container.sessionStore.updatePlaybackPreferences { it.copy(eqEnabled = enabled) }
+                            }
+                        }
+                    )
+
+                    Text("Guest DJ Mode", style = MaterialTheme.typography.bodyMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(GuestDjMode.entries, key = { it.name }) { dj ->
+                            FilterChip(
+                                selected = prefs.guestDjMode == dj,
+                                onClick = {
+                                    scope.launch {
+                                        container.sessionStore.updatePlaybackPreferences { it.copy(guestDjMode = dj) }
+                                    }
+                                },
+                                label = { Text(dj.label) }
+                            )
+                        }
+                    }
                 }
             }
         }
 
+        // Animated Album Art
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SonicaSurface),
@@ -151,6 +241,32 @@ fun SettingsScreen(
             }
         }
 
+        // Offline Storage
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SonicaSurface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Offline Downloads & Cache", style = MaterialTheme.typography.titleMedium, color = SonicaAmber)
+                    Text(
+                        text = "${offline.downloadedTracks.size} downloaded tracks (${String.format(Locale.US, "%.1f", offline.totalSizeMb)} MB) • ${offline.precachedKeys.size} pre-cached",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (offline.downloadedTracks.isNotEmpty() || offline.precachedKeys.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { container.offlineDownloadManager.clearAllDownloads() },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Clear Downloads & Cache")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Spacer(Modifier.height(6.dp))
             OutlinedButton(
@@ -165,6 +281,26 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Sign Out of Plex")
+            }
+        }
+    }
+}
+
+@Composable
+private fun QualitySelectorRow(
+    title: String,
+    selected: StreamQuality,
+    onSelect: (StreamQuality) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("$title: ${selected.label}", style = MaterialTheme.typography.bodyMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(StreamQuality.entries, key = { it.name }) { quality ->
+                FilterChip(
+                    selected = selected == quality,
+                    onClick = { onSelect(quality) },
+                    label = { Text(quality.shortLabel) }
+                )
             }
         }
     }

@@ -194,6 +194,7 @@ data class RampPoint(
 )
 
 data class TrackAudioProfile(
+    val audioStreamId: Long? = null,
     val gainDb: Float? = null,
     val albumGainDb: Float? = null,
     val peak: Float? = null,
@@ -258,6 +259,12 @@ data class SonicStation(
     val title: String,
     val type: String,
     val thumbUrl: String?
+)
+
+data class PlexTagItem(
+    val id: String,
+    val title: String,
+    val filterKey: String // "mood", "style", "decade"
 )
 
 data class LyricLine(

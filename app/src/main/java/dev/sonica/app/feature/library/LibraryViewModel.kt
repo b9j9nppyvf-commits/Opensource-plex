@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.sonica.app.AppContainer
 import dev.sonica.app.core.artwork.MotionArtworkUrls
+import dev.sonica.app.core.offline.OfflineState
 import dev.sonica.app.core.plex.model.MusicAlbum
 import dev.sonica.app.core.plex.model.MusicArtist
 import dev.sonica.app.core.plex.model.MusicPlaylist
@@ -40,6 +41,14 @@ data class AlbumDetailUiState(
     val isLoading: Boolean = true
 )
 
+data class ArtistDetailUiState(
+    val artist: MusicArtist? = null,
+    val topTracks: List<MusicTrack> = emptyList(),
+    val albums: List<MusicAlbum> = emptyList(),
+    val similarArtists: List<MusicArtist> = emptyList(),
+    val isLoading: Boolean = true
+)
+
 class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -47,6 +56,11 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _albumDetail = MutableStateFlow(AlbumDetailUiState())
     val albumDetail: StateFlow<AlbumDetailUiState> = _albumDetail.asStateFlow()
+
+    private val _artistDetail = MutableStateFlow(ArtistDetailUiState())
+    val artistDetail: StateFlow<ArtistDetailUiState> = _artistDetail.asStateFlow()
+
+    val offlineState: StateFlow<OfflineState> = container.offlineDownloadManager.state
 
     init {
         loadLibrary()
@@ -173,6 +187,54 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 container.playbackController.playTracks(tracks, 0)
             }
+        }
+    }
+
+    fun loadArtistDetail(artist: MusicArtist) {
+        viewModelScope.launch {
+            _artistDetail.value = ArtistDetailUiState(artist = artist, isLoading = true)
+            val session = container.sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            val clientId = session.clientIdentifier
+
+            coroutineScope {
+                val topTracksDef = async {
+                    runCatching { container.plexMediaClient.getArtistTopTracks(server, clientId, artist.ratingKey) }
+                        .getOrDefault(emptyList())
+                }
+                val albumsDef = async {
+                    runCatching { container.plexMediaClient.getArtistAlbums(server, clientId, artist.ratingKey) }
+                        .getOrDefault(emptyList())
+                }
+                val similarDef = async {
+                    runCatching { container.plexMediaClient.getSonicallySimilarArtists(server, clientId, artist.ratingKey, 12) }
+                        .getOrDefault(emptyList())
+                }
+                _artistDetail.update {
+                    it.copy(
+                        topTracks = topTracksDef.await(),
+                        albums = albumsDef.await(),
+                        similarArtists = similarDef.await(),
+                        isLoading = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadCurrentAlbum() {
+        val tracks = _albumDetail.value.tracks
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val session = container.sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            val prefs = container.sessionStore.playbackPreferencesFlow.first()
+            container.offlineDownloadManager.downloadAlbum(
+                server = server,
+                clientIdentifier = session.clientIdentifier,
+                tracks = tracks,
+                quality = prefs.downloadQuality
+            )
         }
     }
 

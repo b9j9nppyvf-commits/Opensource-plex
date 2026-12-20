@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.sonica.app.AppContainer
 import dev.sonica.app.core.plex.model.MusicAlbum
 import dev.sonica.app.core.plex.model.MusicTrack
+import dev.sonica.app.core.plex.model.PlexTagItem
 import dev.sonica.app.core.plex.model.SonicStation
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -19,7 +20,11 @@ data class HomeUiState(
     val serverName: String = "",
     val recentAlbums: List<MusicAlbum> = emptyList(),
     val stations: List<SonicStation> = emptyList(),
+    val moodTags: List<PlexTagItem> = emptyList(),
+    val styleTags: List<PlexTagItem> = emptyList(),
+    val decadeTags: List<PlexTagItem> = emptyList(),
     val recentTracks: List<MusicTrack> = emptyList(),
+    val mostPlayedTracks: List<MusicTrack> = emptyList(),
     val isLoading: Boolean = true,
     val error: String? = null
 )
@@ -54,11 +59,31 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                         runCatching { container.plexMediaClient.getRecentlyPlayedTracks(server, clientId, 15) }
                             .getOrDefault(emptyList())
                     }
+                    val mostPlayedDef = async {
+                        runCatching { container.plexMediaClient.getMostPlayedTracks(server, clientId, 15) }
+                            .getOrDefault(emptyList())
+                    }
+                    val moodsDef = async {
+                        runCatching { container.plexMediaClient.getTags(server, clientId, "mood") }
+                            .getOrDefault(emptyList())
+                    }
+                    val stylesDef = async {
+                        runCatching { container.plexMediaClient.getTags(server, clientId, "style") }
+                            .getOrDefault(emptyList())
+                    }
+                    val decadesDef = async {
+                        runCatching { container.plexMediaClient.getTags(server, clientId, "decade") }
+                            .getOrDefault(emptyList())
+                    }
                     _uiState.value = HomeUiState(
                         serverName = server.name,
                         recentAlbums = albumsDef.await(),
                         stations = stationsDef.await(),
+                        moodTags = moodsDef.await(),
+                        styleTags = stylesDef.await(),
+                        decadeTags = decadesDef.await(),
                         recentTracks = tracksDef.await(),
+                        mostPlayedTracks = mostPlayedDef.await(),
                         isLoading = false
                     )
                 }
@@ -78,6 +103,17 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     clientIdentifier = session.clientIdentifier,
                     keyOrUri = station.key
                 )
+                container.playbackController.playTracks(tracks, 0)
+            }
+        }
+    }
+
+    fun playTagRadio(tag: PlexTagItem) {
+        viewModelScope.launch {
+            val session = container.sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            runCatching {
+                val tracks = container.plexMediaClient.getTracksByTag(server, session.clientIdentifier, tag, 40)
                 container.playbackController.playTracks(tracks, 0)
             }
         }
