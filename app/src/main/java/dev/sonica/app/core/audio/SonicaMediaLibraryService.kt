@@ -9,6 +9,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -20,6 +21,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
@@ -32,6 +34,8 @@ import dev.sonica.app.SonicaApplication
 import dev.sonica.app.core.data.GuestDjMode
 import dev.sonica.app.core.data.LoudnessMode
 import dev.sonica.app.core.plex.PlexTranscoder
+import dev.sonica.app.core.plex.model.MusicTrack
+import dev.sonica.app.core.widget.SonicaWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +53,9 @@ class SonicaMediaLibraryService : MediaLibraryService() {
         const val ROOT_ID = "sonica_root"
         const val NODE_RECENT_ALBUMS = "sonica_recent_albums"
         const val NODE_STATIONS = "sonica_stations"
+        const val NODE_FAVORITES = "sonica_favorites"
+        const val NODE_DEEP_CUTS = "sonica_deep_cuts"
+        const val NODE_DOWNLOADS = "sonica_downloads"
         const val NODE_PLAYLISTS = "sonica_playlists"
         const val NODE_ARTISTS = "sonica_artists"
         const val PREFIX_ALBUM = "album:"
@@ -63,6 +70,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val eqProcessor = EqAudioProcessor()
     private val loudnessProcessor = LoudnessAudioProcessor()
+    private val visualizerProcessor = VisualizerAudioProcessor()
 
     private lateinit var player: ExoPlayer
     private lateinit var mediaLibrarySession: MediaLibrarySession
@@ -75,6 +83,9 @@ class SonicaMediaLibraryService : MediaLibraryService() {
     private var currentGuestDjMode: GuestDjMode = GuestDjMode.OFF
 
     private var lastDjProcessedMediaId: String? = null
+    private var lastScrobbledMediaId: String? = null
+    private var lastSearchQuery: String = ""
+    private var lastSearchResults: List<MediaItem> = emptyList()
 
     override fun onCreate() {
         super.onCreate()
@@ -98,7 +109,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(eqProcessor, loudnessProcessor))
+                    .setAudioProcessors(arrayOf(eqProcessor, loudnessProcessor, visualizerProcessor))
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
@@ -110,7 +121,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.CONTENT_TYPE_MUSIC)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .build(),
                 /* handleAudioFocus = */ true
             )
@@ -132,10 +143,13 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                 reportTimeline("playing")
                 runGuestDjIfEnabled(mediaItem)
                 triggerQueuePrecache()
+                submitListenBrainzPlayingNow(mediaItem)
+                updateWidget()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 reportTimeline(if (isPlaying) "playing" else "paused")
+                updateWidget()
             }
 
             override fun onPositionDiscontinuity(
@@ -148,8 +162,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                 }
             }
 
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                // If fMP4 Opus HLS fails on an older PMS, retry as seekable MP3 HLS first, then Direct Play
+            override fun onPlayerError(error: PlaybackException) {
                 val idx = player.currentMediaItemIndex
                 if (idx !in 0 until player.mediaItemCount) return
                 val currentItem = player.getMediaItemAt(idx)
@@ -174,7 +187,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             }
         })
 
-        // Observe playback preferences (EQ, loudness mode, Sweet Fades, Guest DJ)
+        // Observe playback preferences (EQ, loudness, Sweet Fades, Guest DJ, Speed)
         serviceScope.launch {
             container.sessionStore.playbackPreferencesFlow.collect { prefs ->
                 currentLoudnessMode = prefs.loudnessMode
@@ -185,16 +198,18 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                     preampDb = prefs.eqPreampDb,
                     bandGains = prefs.eqBandGainsDb
                 )
+                player.setPlaybackSpeed(prefs.playbackSpeed.coerceIn(0.5f, 2.0f))
                 applyLoudnessForCurrentItem(player.currentMediaItem)
             }
         }
 
-        // Periodic Plex timeline heartbeat while playing (every 10 seconds)
+        // Periodic Plex timeline heartbeat & ListenBrainz scrobble check
         serviceScope.launch {
             while (isActive) {
                 delay(10_000L)
                 if (player.isPlaying) {
                     reportTimeline("playing")
+                    maybeScrobbleListenBrainz()
                 }
             }
         }
@@ -206,9 +221,30 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val radioButton = CommandButton.Builder(CommandButton.ICON_RADIO)
+            .setDisplayName("Sonic Radio")
+            .setSessionCommand(SessionCommand(CMD_SONIC_RADIO, Bundle.EMPTY))
+            .build()
+        val starButton = CommandButton.Builder(CommandButton.ICON_HEART_FILLED)
+            .setDisplayName("5 Stars")
+            .setSessionCommand(SessionCommand(CMD_RATE_FIVE_STARS, Bundle.EMPTY))
+            .build()
+
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, LibrarySessionCallback())
             .setSessionActivity(sessionActivityIntent)
+            .setCustomLayout(ImmutableList.of(radioButton, starButton))
             .build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            SonicaWidgetProvider.ACTION_PLAY_PAUSE -> if (player.isPlaying) player.pause() else player.play()
+            SonicaWidgetProvider.ACTION_NEXT -> player.seekToNextMediaItem()
+            SonicaWidgetProvider.ACTION_PREV -> {
+                if (player.currentPosition > 3_000L) player.seekTo(0L) else player.seekToPreviousMediaItem()
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession {
@@ -224,6 +260,13 @@ class SonicaMediaLibraryService : MediaLibraryService() {
         super.onDestroy()
     }
 
+    private fun updateWidget() {
+        val item = player.currentMediaItem
+        val title = item?.mediaMetadata?.title?.toString().orEmpty()
+        val artist = item?.mediaMetadata?.artist?.toString().orEmpty()
+        SonicaWidgetProvider.updateAllWidgets(this, title, artist, player.isPlaying)
+    }
+
     private fun applyLoudnessForCurrentItem(mediaItem: MediaItem?) {
         if (mediaItem == null) {
             loudnessProcessor.setTargetGain(1.0f)
@@ -232,6 +275,36 @@ class SonicaMediaLibraryService : MediaLibraryService() {
         val track = MediaItemMapper.fromMediaItem(mediaItem)
         val linearGain = LoudnessMath.computeLinearGain(track.audioProfile, currentLoudnessMode)
         loudnessProcessor.setTargetGain(linearGain)
+    }
+
+    private fun submitListenBrainzPlayingNow(mediaItem: MediaItem?) {
+        if (mediaItem == null) return
+        val track = MediaItemMapper.fromMediaItem(mediaItem)
+        val container = (application as SonicaApplication).container
+        serviceScope.launch(Dispatchers.IO) {
+            val token = container.sessionStore.playbackPreferencesFlow.first().listenBrainzToken
+            if (token.isNotBlank()) {
+                container.listenBrainzClient.submitPlayingNow(token, track)
+            }
+        }
+    }
+
+    private fun maybeScrobbleListenBrainz() {
+        val item = player.currentMediaItem ?: return
+        if (lastScrobbledMediaId == item.mediaId) return
+        val dur = player.duration
+        val pos = player.currentPosition
+        if (dur > 30_000L && (pos >= dur / 2L || pos >= 240_000L)) {
+            lastScrobbledMediaId = item.mediaId
+            val track = MediaItemMapper.fromMediaItem(item)
+            val container = (application as SonicaApplication).container
+            serviceScope.launch(Dispatchers.IO) {
+                val token = container.sessionStore.playbackPreferencesFlow.first().listenBrainzToken
+                if (token.isNotBlank()) {
+                    container.listenBrainzClient.submitListen(token, track)
+                }
+            }
+        }
     }
 
     private fun runGuestDjIfEnabled(mediaItem: MediaItem?) {
@@ -360,16 +433,21 @@ class SonicaMediaLibraryService : MediaLibraryService() {
 
                 when (customCommand.customAction) {
                     CMD_SONIC_RADIO -> {
-                        val similar = runCatching {
-                            container.plexMediaClient.getSonicallySimilarTracks(
-                                server = server,
-                                clientIdentifier = userSession.clientIdentifier,
-                                trackRatingKey = currentItem.mediaId,
-                                limit = 25
-                            )
-                        }.getOrDefault(emptyList())
-                        if (similar.isNotEmpty()) {
-                            val items = similar.map(MediaItemMapper::toMediaItem)
+                        val track = MediaItemMapper.fromMediaItem(currentItem)
+                        val prefs = container.sessionStore.playbackPreferencesFlow.first()
+                        val quality = if (container.motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+                        val radioTracks = container.plexMediaClient.getSonicRadioTracks(
+                            server = server,
+                            clientIdentifier = userSession.clientIdentifier,
+                            seedTrack = track,
+                            limit = 25
+                        )
+                        if (radioTracks.isNotEmpty()) {
+                            val items = radioTracks.map { t ->
+                                val local = container.offlineDownloadManager.resolveLocalUri(t.ratingKey)
+                                val uri = local ?: PlexTranscoder.buildStreamUrl(server, userSession.clientIdentifier, t, quality)
+                                MediaItemMapper.toMediaItem(t, uri)
+                            }
                             player.addMediaItems(player.currentMediaItemIndex + 1, items)
                         }
                         SessionResult(SessionResult.RESULT_SUCCESS)
@@ -390,15 +468,28 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             }
         }
 
-        // --- Android Auto / MediaBrowser Browse Tree ---
+        // --- Full Android Auto Browse Tree + Content Style Hints + Voice Search ---
 
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<MediaItem>> {
-            val root = browsableFolder(ROOT_ID, "Sonica", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-            return Futures.immediateFuture(LibraryResult.ofItem(root, params))
+            val rootExtras = Bundle().apply {
+                putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true)
+                putInt(
+                    MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
+                    MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+                )
+                putInt(
+                    MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE,
+                    MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+                )
+            }
+            val root = browsableFolder(ROOT_ID, "Sonica", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, extras = rootExtras)
+            return Futures.immediateFuture(
+                LibraryResult.ofItem(root, LibraryParams.Builder().setExtras(rootExtras).build())
+            )
         }
 
         override fun onGetChildren(
@@ -413,17 +504,70 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             return serviceScope.future {
                 val userSession = container.sessionStore.sessionFlow.first()
                 val server = userSession.server
+                val prefs = container.sessionStore.playbackPreferencesFlow.first()
+                val quality = if (container.motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+
+                fun mapTracks(tracks: List<MusicTrack>): List<MediaItem> = tracks.map { t ->
+                    val local = container.offlineDownloadManager.resolveLocalUri(t.ratingKey)
+                    val uri = local ?: if (server != null) {
+                        PlexTranscoder.buildStreamUrl(server, userSession.clientIdentifier, t, quality)
+                    } else {
+                        t.streamUrl
+                    }
+                    MediaItemMapper.toMediaItem(t, uri)
+                }
+
+                if (parentId == NODE_DOWNLOADS) {
+                    val offlineItems = container.offlineDownloadManager.state.value.downloadedTracks.values.map { d ->
+                        val track = MusicTrack(
+                            ratingKey = d.ratingKey,
+                            title = d.title,
+                            artist = d.artist,
+                            album = d.album,
+                            albumRatingKey = d.albumRatingKey,
+                            artistRatingKey = null,
+                            trackNumber = 0,
+                            discNumber = 1,
+                            durationMs = d.durationMs,
+                            year = null,
+                            thumbUrl = d.thumbUrl,
+                            streamUrl = Uri.fromFile(java.io.File(d.localPath)).toString(),
+                            lyricsStreamKey = null,
+                            lyricsFormat = null,
+                            userRating = null
+                        )
+                        MediaItemMapper.toMediaItem(track, track.streamUrl)
+                    }
+                    return@future LibraryResult.ofItemList(ImmutableList.copyOf(offlineItems), params)
+                }
+
                 if (server == null || server.sectionId.isBlank() || !userSession.hasPlexPass) {
                     return@future LibraryResult.ofItemList(ImmutableList.of(), params)
+                }
+
+                val listStyle = Bundle().apply {
+                    putInt(
+                        MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
+                        MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+                    )
+                }
+                val gridStyle = Bundle().apply {
+                    putInt(
+                        MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
+                        MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+                    )
                 }
 
                 val items: List<MediaItem> = runCatching {
                     when {
                         parentId == ROOT_ID -> listOf(
-                            browsableFolder(NODE_RECENT_ALBUMS, "Recently Added", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS),
-                            browsableFolder(NODE_STATIONS, "Sonic Stations", MediaMetadata.MEDIA_TYPE_FOLDER_RADIO_STATIONS),
-                            browsableFolder(NODE_PLAYLISTS, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
-                            browsableFolder(NODE_ARTISTS, "Artists", MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
+                            browsableFolder(NODE_RECENT_ALBUMS, "Recently Added", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, extras = gridStyle),
+                            browsableFolder(NODE_STATIONS, "Sonic Stations", MediaMetadata.MEDIA_TYPE_FOLDER_RADIO_STATIONS, extras = gridStyle),
+                            browsableFolder(NODE_FAVORITES, "5-Star Favorites", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, extras = listStyle),
+                            browsableFolder(NODE_DEEP_CUTS, "Deep Cuts", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, extras = listStyle),
+                            browsableFolder(NODE_DOWNLOADS, "Downloaded", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, extras = listStyle),
+                            browsableFolder(NODE_PLAYLISTS, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS, extras = listStyle),
+                            browsableFolder(NODE_ARTISTS, "Artists", MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS, extras = listStyle)
                         )
 
                         parentId == NODE_RECENT_ALBUMS ->
@@ -449,6 +593,12 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                                     )
                                 }
 
+                        parentId == NODE_FAVORITES ->
+                            mapTracks(container.plexMediaClient.getFiveStarTracks(server, userSession.clientIdentifier, 30))
+
+                        parentId == NODE_DEEP_CUTS ->
+                            mapTracks(container.plexMediaClient.getDeepCutsTracks(server, userSession.clientIdentifier, 30))
+
                         parentId == NODE_PLAYLISTS ->
                             container.plexMediaClient.getPlaylists(server, userSession.clientIdentifier)
                                 .map { pl ->
@@ -456,12 +606,13 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                                         id = "$PREFIX_PLAYLIST${pl.ratingKey}",
                                         title = pl.title,
                                         mediaType = MediaMetadata.MEDIA_TYPE_PLAYLIST,
+                                        subtitle = "${pl.trackCount} tracks",
                                         artworkUrl = pl.thumbUrl
                                     )
                                 }
 
                         parentId == NODE_ARTISTS ->
-                            container.plexMediaClient.getArtists(server, userSession.clientIdentifier, 60)
+                            container.plexMediaClient.getArtists(server, userSession.clientIdentifier, 80)
                                 .map { artist ->
                                     browsableFolder(
                                         id = "$PREFIX_ARTIST${artist.ratingKey}",
@@ -473,14 +624,12 @@ class SonicaMediaLibraryService : MediaLibraryService() {
 
                         parentId.startsWith(PREFIX_ALBUM) -> {
                             val albumKey = parentId.removePrefix(PREFIX_ALBUM)
-                            container.plexMediaClient.getAlbumTracks(server, userSession.clientIdentifier, albumKey)
-                                .map(MediaItemMapper::toMediaItem)
+                            mapTracks(container.plexMediaClient.getAlbumTracks(server, userSession.clientIdentifier, albumKey))
                         }
 
                         parentId.startsWith(PREFIX_PLAYLIST) -> {
                             val plKey = parentId.removePrefix(PREFIX_PLAYLIST)
-                            container.plexMediaClient.getPlaylistTracks(server, userSession.clientIdentifier, plKey)
-                                .map(MediaItemMapper::toMediaItem)
+                            mapTracks(container.plexMediaClient.getPlaylistTracks(server, userSession.clientIdentifier, plKey))
                         }
 
                         parentId.startsWith(PREFIX_ARTIST) -> {
@@ -499,8 +648,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
 
                         parentId.startsWith(PREFIX_STATION) -> {
                             val stationKey = parentId.removePrefix(PREFIX_STATION)
-                            container.plexMediaClient.startStationOrRadio(server, userSession.clientIdentifier, stationKey)
-                                .map(MediaItemMapper::toMediaItem)
+                            mapTracks(container.plexMediaClient.startStationOrRadio(server, userSession.clientIdentifier, stationKey))
                         }
 
                         else -> emptyList()
@@ -511,12 +659,70 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             }
         }
 
+        // Android Auto Voice Search ("Hey Google, play <query> on Sonica")
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            val container = (application as SonicaApplication).container
+            return serviceScope.future {
+                val userSession = container.sessionStore.sessionFlow.first()
+                val server = userSession.server
+                val prefs = container.sessionStore.playbackPreferencesFlow.first()
+                val quality = if (container.motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
+
+                if (server == null || query.isBlank()) {
+                    lastSearchQuery = query
+                    lastSearchResults = emptyList()
+                    session.notifySearchResultChanged(browser, query, 0, params)
+                    return@future LibraryResult.ofVoid(params)
+                }
+
+                val (tracks, albums, artists) = runCatching {
+                    container.plexMediaClient.searchMusic(server, userSession.clientIdentifier, query)
+                }.getOrDefault(Triple(emptyList(), emptyList(), emptyList()))
+
+                val combined = buildList {
+                    tracks.forEach { t ->
+                        val local = container.offlineDownloadManager.resolveLocalUri(t.ratingKey)
+                        val uri = local ?: PlexTranscoder.buildStreamUrl(server, userSession.clientIdentifier, t, quality)
+                        add(MediaItemMapper.toMediaItem(t, uri))
+                    }
+                    albums.forEach { a ->
+                        add(browsableFolder("$PREFIX_ALBUM${a.ratingKey}", a.title, MediaMetadata.MEDIA_TYPE_ALBUM, a.artist, a.thumbUrl))
+                    }
+                    artists.forEach { ar ->
+                        add(browsableFolder("$PREFIX_ARTIST${ar.ratingKey}", ar.name, MediaMetadata.MEDIA_TYPE_ARTIST, null, ar.thumbUrl))
+                    }
+                }
+                lastSearchQuery = query
+                lastSearchResults = combined
+                session.notifySearchResultChanged(browser, query, combined.size, params)
+                LibraryResult.ofVoid(params)
+            }
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val results = if (query == lastSearchQuery) lastSearchResults else emptyList()
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(results), params))
+        }
+
         private fun browsableFolder(
             id: String,
             title: String,
             mediaType: Int,
             subtitle: String? = null,
-            artworkUrl: String? = null
+            artworkUrl: String? = null,
+            extras: Bundle? = null
         ): MediaItem {
             val meta = MediaMetadata.Builder()
                 .setTitle(title)
@@ -525,6 +731,7 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                 .setIsBrowsable(true)
                 .setIsPlayable(false)
                 .setMediaType(mediaType)
+                .apply { if (extras != null) setExtras(extras) }
                 .build()
             return MediaItem.Builder()
                 .setMediaId(id)

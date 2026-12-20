@@ -63,7 +63,9 @@ data class PlaybackPreferences(
     val eqPreampDb: Float = 0f,
     val eqPresetName: String = "Flat",
     val eqBandGainsDb: List<Float> = List(10) { 0f },
-    val appTheme: AppTheme = AppTheme.PLEXAMP_DARK
+    val appTheme: AppTheme = AppTheme.PLEXAMP_DARK,
+    val playbackSpeed: Float = 1.0f,
+    val listenBrainzToken: String = ""
 )
 
 class SessionStore(private val context: Context) {
@@ -96,6 +98,8 @@ class SessionStore(private val context: Context) {
         val EQ_PRESET_NAME = stringPreferencesKey("eq_preset_name")
         val EQ_BANDS_CSV = stringPreferencesKey("eq_bands_csv")
         val APP_THEME = stringPreferencesKey("app_theme")
+        val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val LISTENBRAINZ_TOKEN = stringPreferencesKey("listenbrainz_token")
     }
 
     val sessionFlow: Flow<UserSession> = context.dataStore.data.map { prefs ->
@@ -159,7 +163,9 @@ class SessionStore(private val context: Context) {
             eqPreampDb = prefs[Keys.EQ_PREAMP_DB] ?: 0f,
             eqPresetName = prefs[Keys.EQ_PRESET_NAME] ?: "Flat",
             eqBandGainsDb = bands,
-            appTheme = theme
+            appTheme = theme,
+            playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
+            listenBrainzToken = prefs[Keys.LISTENBRAINZ_TOKEN].orEmpty()
         )
     }
 
@@ -213,6 +219,8 @@ class SessionStore(private val context: Context) {
             prefs[Keys.EQ_PRESET_NAME] = updated.eqPresetName
             prefs[Keys.EQ_BANDS_CSV] = updated.eqBandGainsDb.joinToString(",")
             prefs[Keys.APP_THEME] = updated.appTheme.name
+            prefs[Keys.PLAYBACK_SPEED] = updated.playbackSpeed
+            prefs[Keys.LISTENBRAINZ_TOKEN] = updated.listenBrainzToken
         }
     }
 

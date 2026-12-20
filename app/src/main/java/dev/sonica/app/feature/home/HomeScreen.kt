@@ -143,6 +143,62 @@ fun HomeScreen(
             }
         }
 
+        if (state.fiveStarTracks.isNotEmpty() || state.deepCutsTracks.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (state.fiveStarTracks.isNotEmpty()) {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(74.dp)
+                                .clickable { viewModel.playTracks(state.fiveStarTracks.shuffled(), 0) }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.linearGradient(listOf(Color(0xFF3A2A0A), Color(0xFF211A12))))
+                                    .padding(14.dp)
+                            ) {
+                                Text(
+                                    text = "★ 5-Star Radio\n${state.fiveStarTracks.size} favorites",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    if (state.deepCutsTracks.isNotEmpty()) {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(74.dp)
+                                .clickable { viewModel.playTracks(state.deepCutsTracks.shuffled(), 0) }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.linearGradient(listOf(Color(0xFF1A2A3A), Color(0xFF141824))))
+                                    .padding(14.dp)
+                            ) {
+                                Text(
+                                    text = "✦ Deep Cuts\nUnplayed gems",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         val allRadioTags = (state.moodTags.take(10) + state.styleTags.take(10) + state.decadeTags.take(8))
         if (allRadioTags.isNotEmpty()) {
             item {

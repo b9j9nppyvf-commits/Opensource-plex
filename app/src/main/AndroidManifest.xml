@@ -51,5 +51,19 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name=".core.widget.SonicaWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.sonica.app.WIDGET_PLAY_PAUSE" />
+                <action android:name="dev.sonica.app.WIDGET_NEXT" />
+                <action android:name="dev.sonica.app.WIDGET_PREV" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonica_widget_info" />
+        </receiver>
     </application>
 </manifest>

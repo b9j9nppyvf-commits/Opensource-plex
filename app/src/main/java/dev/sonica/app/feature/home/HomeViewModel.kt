@@ -25,6 +25,8 @@ data class HomeUiState(
     val decadeTags: List<PlexTagItem> = emptyList(),
     val recentTracks: List<MusicTrack> = emptyList(),
     val mostPlayedTracks: List<MusicTrack> = emptyList(),
+    val fiveStarTracks: List<MusicTrack> = emptyList(),
+    val deepCutsTracks: List<MusicTrack> = emptyList(),
     val isLoading: Boolean = true,
     val error: String? = null
 )
@@ -63,6 +65,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                         runCatching { container.plexMediaClient.getMostPlayedTracks(server, clientId, 15) }
                             .getOrDefault(emptyList())
                     }
+                    val fiveStarDef = async {
+                        runCatching { container.plexMediaClient.getFiveStarTracks(server, clientId, 25) }
+                            .getOrDefault(emptyList())
+                    }
+                    val deepCutsDef = async {
+                        runCatching { container.plexMediaClient.getDeepCutsTracks(server, clientId, 25) }
+                            .getOrDefault(emptyList())
+                    }
                     val moodsDef = async {
                         runCatching { container.plexMediaClient.getTags(server, clientId, "mood") }
                             .getOrDefault(emptyList())
@@ -84,6 +94,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                         decadeTags = decadesDef.await(),
                         recentTracks = tracksDef.await(),
                         mostPlayedTracks = mostPlayedDef.await(),
+                        fiveStarTracks = fiveStarDef.await(),
+                        deepCutsTracks = deepCutsDef.await(),
                         isLoading = false
                     )
                 }

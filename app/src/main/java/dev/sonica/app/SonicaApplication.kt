@@ -12,6 +12,7 @@ import dev.sonica.app.core.data.SessionStore
 import dev.sonica.app.core.offline.OfflineDownloadManager
 import dev.sonica.app.core.plex.PlexAuthClient
 import dev.sonica.app.core.plex.PlexMediaClient
+import dev.sonica.app.core.scrobble.ListenBrainzClient
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -40,6 +41,7 @@ class AppContainer(context: Context) {
     val sessionStore = SessionStore(appContext)
     val plexAuthClient = PlexAuthClient(okHttpClient, json)
     val plexMediaClient = PlexMediaClient(okHttpClient, json)
+    val listenBrainzClient = ListenBrainzClient(okHttpClient, json)
     val guestDjEngine = GuestDjEngine(plexMediaClient)
     val offlineDownloadManager = OfflineDownloadManager(appContext, okHttpClient)
 

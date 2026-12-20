@@ -28,12 +28,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -41,20 +44,26 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +83,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import dev.sonica.app.core.artwork.AnimatedAlbumArt
+import dev.sonica.app.core.audio.SleepTimerOption
 import dev.sonica.app.core.data.GuestDjMode
 import dev.sonica.app.core.plex.LrcParser
 import dev.sonica.app.ui.theme.SonicaAmber
@@ -89,6 +99,10 @@ fun NowPlayingScreen(
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val extras by viewModel.extras.collectAsStateWithLifecycle()
+    val sleepTimer by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+
+    var showSavePlaylistDialog by remember { mutableStateOf(false) }
+    var playlistNameInput by remember { mutableStateOf("Sonica Mix") }
 
     val track = playback.currentTrack ?: return
 
@@ -187,8 +201,17 @@ fun NowPlayingScreen(
                         )
                     }
                 }
-                IconButton(onClick = { viewModel.setShowQueue(true) }) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Queue")
+                Row {
+                    IconButton(onClick = { viewModel.setShowTimerAndSpeed(true) }) {
+                        Icon(
+                            Icons.Rounded.Bedtime,
+                            contentDescription = "Sleep Timer & Speed",
+                            tint = if (sleepTimer.isActive || prefs.playbackSpeed != 1.0f) animatedAccent else Color.White
+                        )
+                    }
+                    IconButton(onClick = { viewModel.setShowQueue(true) }) {
+                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Queue")
+                    }
                 }
             }
 
@@ -238,6 +261,17 @@ fun NowPlayingScreen(
                         positionMs = playback.positionMs,
                         accentColor = animatedAccent,
                         onSeekTo = viewModel::seekTo
+                    )
+                } else if (extras.visualizerStyle != VisualizerStyle.OFF) {
+                    AudioVisualizerView(
+                        style = extras.visualizerStyle,
+                        accentColor = animatedAccent,
+                        secondaryColor = animatedSecondary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable { viewModel.cycleVisualizerStyle() }
                     )
                 } else {
                     AnimatedAlbumArt(
@@ -395,7 +429,7 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Plexamp Action Bar: Lyrics, Guest DJ, 10-Band EQ, Sonic Radio
+            // Plexamp Action Bar: Lyrics, Visualizer, Guest DJ, EQ, Radio
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -406,6 +440,13 @@ fun NowPlayingScreen(
                     active = extras.showLyrics,
                     accent = animatedAccent,
                     onClick = viewModel::toggleLyrics
+                )
+                ActionPill(
+                    icon = Icons.Rounded.GraphicEq,
+                    label = "Viz",
+                    active = extras.visualizerStyle != VisualizerStyle.OFF,
+                    accent = animatedAccent,
+                    onClick = viewModel::cycleVisualizerStyle
                 )
                 ActionPill(
                     icon = Icons.Rounded.Headphones,
@@ -423,7 +464,7 @@ fun NowPlayingScreen(
                 )
                 ActionPill(
                     icon = Icons.Rounded.AutoAwesome,
-                    label = if (extras.isRadioLoading) "Loading…" else "Radio",
+                    label = if (extras.isRadioLoading) "…" else "Radio",
                     active = extras.isRadioLoading,
                     accent = animatedAccent,
                     onClick = viewModel::startSonicRadio
@@ -518,11 +559,27 @@ fun NowPlayingScreen(
                 }
 
                 item {
-                    Text(
-                        text = "Up Next (${upNext.size})",
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Up Next (${upNext.size})",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                playlistNameInput = "${track.artist} Mix"
+                                showSavePlaylistDialog = true
+                            },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Save Playlist")
+                        }
+                    }
                 }
                 itemsIndexed(upNext, key = { i, t -> "un_${i}_${t.ratingKey}" }) { offset, item ->
                     val realIndex = (playback.currentIndex.coerceAtLeast(0)) + offset
@@ -540,6 +597,95 @@ fun NowPlayingScreen(
                 }
             }
         }
+    }
+    if (extras.showTimerAndSpeed) {
+        ModalBottomSheet(onDismissRequest = { viewModel.setShowTimerAndSpeed(false) }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text("Sleep Timer", style = MaterialTheme.typography.titleLarge)
+                if (sleepTimer.isActive && sleepTimer.remainingSeconds > 0) {
+                    val m = sleepTimer.remainingSeconds / 60
+                    val s = sleepTimer.remainingSeconds % 60
+                    Text(
+                        text = String.format(Locale.US, "Pausing in %d:%02d (with gentle fade-out)", m, s),
+                        color = animatedAccent,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SleepTimerOption.entries.take(3).forEach { opt ->
+                        FilterChip(
+                            selected = sleepTimer.activeOption == opt,
+                            onClick = { viewModel.setSleepTimer(opt) },
+                            label = { Text(opt.label) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SleepTimerOption.entries.drop(3).forEach { opt ->
+                        FilterChip(
+                            selected = sleepTimer.activeOption == opt,
+                            onClick = { viewModel.setSleepTimer(opt) },
+                            label = { Text(opt.label) }
+                        )
+                    }
+                }
+
+                Text("Playback Speed", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                        FilterChip(
+                            selected = prefs.playbackSpeed == spd,
+                            onClick = { viewModel.setPlaybackSpeed(spd) },
+                            label = { Text("${spd}x") }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSavePlaylistDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavePlaylistDialog = false },
+            title = { Text("Save Queue as Plex Playlist") },
+            text = {
+                OutlinedTextField(
+                    value = playlistNameInput,
+                    onValueChange = { playlistNameInput = it },
+                    label = { Text("Playlist name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.saveQueueAsPlexPlaylist(playlistNameInput)
+                        showSavePlaylistDialog = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePlaylistDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

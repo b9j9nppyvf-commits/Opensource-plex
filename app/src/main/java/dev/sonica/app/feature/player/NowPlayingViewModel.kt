@@ -8,6 +8,9 @@ import dev.sonica.app.core.artwork.MotionArtworkUrls
 import dev.sonica.app.core.artwork.PaletteExtractor
 import dev.sonica.app.core.audio.EqPreset
 import dev.sonica.app.core.audio.PlaybackUiState
+import dev.sonica.app.core.audio.SleepTimerController
+import dev.sonica.app.core.audio.SleepTimerOption
+import dev.sonica.app.core.audio.SleepTimerState
 import dev.sonica.app.core.data.GuestDjMode
 import dev.sonica.app.core.data.PlaybackPreferences
 import dev.sonica.app.core.plex.model.LyricsDocument
@@ -34,6 +37,8 @@ data class NowPlayingExtrasState(
     val showQueue: Boolean = false,
     val showEq: Boolean = false,
     val showGuestDj: Boolean = false,
+    val showTimerAndSpeed: Boolean = false,
+    val visualizerStyle: VisualizerStyle = VisualizerStyle.OFF,
     val isRadioLoading: Boolean = false,
     val statusBanner: String? = null
 )
@@ -48,6 +53,17 @@ class NowPlayingViewModel(private val container: AppContainer) : ViewModel() {
     private val _extras = MutableStateFlow(NowPlayingExtrasState())
     val extras: StateFlow<NowPlayingExtrasState> = _extras.asStateFlow()
 
+    private val sleepTimerController = SleepTimerController(
+        scope = viewModelScope,
+        onSetVolume = { /* Volume fade handled on pause */ },
+        onPause = {
+            if (container.playbackController.state.value.isPlaying) {
+                container.playbackController.togglePlayPause()
+            }
+        }
+    )
+    val sleepTimerState: StateFlow<SleepTimerState> = sleepTimerController.state
+
     init {
         viewModelScope.launch {
             playbackState
@@ -58,6 +74,8 @@ class NowPlayingViewModel(private val container: AppContainer) : ViewModel() {
                         _extras.value = NowPlayingExtrasState()
                         return@collect
                     }
+
+                    sleepTimerController.onTrackEnded()
 
                     val initialStars = ((track.userRating ?: 0f) / 2f).toInt().coerceIn(0, 5)
                     _extras.update { it.copy(userStarRating = initialStars, waveformLevels = emptyList()) }
@@ -116,10 +134,47 @@ class NowPlayingViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun toggleLyrics() = _extras.update { it.copy(showLyrics = !it.showLyrics) }
+    fun toggleLyrics() = _extras.update { it.copy(showLyrics = !it.showLyrics, visualizerStyle = VisualizerStyle.OFF) }
     fun setShowQueue(show: Boolean) = _extras.update { it.copy(showQueue = show) }
     fun setShowEq(show: Boolean) = _extras.update { it.copy(showEq = show) }
     fun setShowGuestDj(show: Boolean) = _extras.update { it.copy(showGuestDj = show) }
+    fun setShowTimerAndSpeed(show: Boolean) = _extras.update { it.copy(showTimerAndSpeed = show) }
+
+    fun cycleVisualizerStyle() {
+        val all = VisualizerStyle.entries
+        _extras.update { state ->
+            val next = all[(all.indexOf(state.visualizerStyle) + 1) % all.size]
+            state.copy(visualizerStyle = next, showLyrics = false)
+        }
+    }
+
+    fun setSleepTimer(option: SleepTimerOption) {
+        sleepTimerController.setTimer(option)
+        showStatusBanner(if (option == SleepTimerOption.OFF) "Sleep timer off" else "Sleep timer: ${option.label}")
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        viewModelScope.launch {
+            container.sessionStore.updatePlaybackPreferences { it.copy(playbackSpeed = speed) }
+            showStatusBanner("Speed: ${speed}x")
+        }
+    }
+
+    fun saveQueueAsPlexPlaylist(title: String) {
+        val queue = playbackState.value.queue
+        if (queue.isEmpty() || title.isBlank()) return
+        viewModelScope.launch {
+            val session = container.sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            val ok = container.plexMediaClient.createPlaylist(
+                server = server,
+                clientIdentifier = session.clientIdentifier,
+                title = title.trim(),
+                trackRatingKeys = queue.map { it.ratingKey }
+            )
+            showStatusBanner(if (ok) "Saved playlist \"$title\" to Plex" else "Failed to save playlist")
+        }
+    }
 
     fun rateCurrentTrack(stars: Int) {
         val track = playbackState.value.currentTrack ?: return

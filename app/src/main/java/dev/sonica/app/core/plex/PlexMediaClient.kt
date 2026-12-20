@@ -149,6 +149,53 @@ class PlexMediaClient(
         return getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
     }
 
+    suspend fun getFiveStarTracks(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        limit: Int = 25
+    ): List<MusicTrack> {
+        val path = "/library/sections/${server.sectionId}/all?type=10&userRating%3E%3D8&sort=lastViewedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=$limit"
+        return getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
+    }
+
+    suspend fun getDeepCutsTracks(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        limit: Int = 25
+    ): List<MusicTrack> {
+        val path = "/library/sections/${server.sectionId}/all?type=10&viewCount=0&sort=random&X-Plex-Container-Start=0&X-Plex-Container-Size=$limit"
+        return getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
+    }
+
+    suspend fun createPlaylist(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        title: String,
+        trackRatingKeys: List<String>
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (trackRatingKeys.isEmpty()) return@withContext false
+        val joinedKeys = trackRatingKeys.joinToString(",")
+        val uri = "server://${server.machineIdentifier}/com.plexapp.plugins.library/library/metadata/$joinedKeys"
+        val httpUrl = "${server.baseUrl.trimEnd('/')}/playlists".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("type", "audio")
+            ?.addQueryParameter("title", title)
+            ?.addQueryParameter("smart", "0")
+            ?.addQueryParameter("uri", uri)
+            ?.build()
+            ?: return@withContext false
+
+        val req = Request.Builder()
+            .url(httpUrl)
+            .post(FormBody.Builder().build())
+            .addPlexHeaders(clientIdentifier, server.accessToken)
+            .build()
+
+        runCatching {
+            httpClient.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     suspend fun getTags(
         server: PlexServerConfig,
         clientIdentifier: String,

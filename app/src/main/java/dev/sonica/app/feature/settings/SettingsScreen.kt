@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -35,9 +36,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +68,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class ActivePicker {
-    NONE, WIFI_QUALITY, CELLULAR_QUALITY, DOWNLOAD_QUALITY, PRECACHE, LOUDNESS, GUEST_DJ, EQUALIZER, THEME
+    NONE, WIFI_QUALITY, CELLULAR_QUALITY, DOWNLOAD_QUALITY, PRECACHE, LOUDNESS, GUEST_DJ, EQUALIZER, THEME, LISTENBRAINZ
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,6 +116,13 @@ fun SettingsScreen(
                         )
                     }
                 }
+                SettingsDivider()
+                SettingsValueRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "ListenBrainz Scrobbling",
+                    value = if (prefs.listenBrainzToken.isNotBlank()) "Connected" else "Off (Tap to add user token)",
+                    onClick = { activePicker = ActivePicker.LISTENBRAINZ }
+                )
             }
         }
 
@@ -398,6 +408,42 @@ fun SettingsScreen(
             },
             onDismiss = { activePicker = ActivePicker.NONE }
         )
+
+        ActivePicker.LISTENBRAINZ -> {
+            var tokenInput by remember(prefs.listenBrainzToken) { mutableStateOf(prefs.listenBrainzToken) }
+            AlertDialog(
+                onDismissRequest = { activePicker = ActivePicker.NONE },
+                title = { Text("ListenBrainz Scrobbling") },
+                text = {
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        label = { Text("ListenBrainz User Token") },
+                        placeholder = { Text("Paste token from listenbrainz.org/settings") },
+                        singleLine = true
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                container.sessionStore.updatePlaybackPreferences {
+                                    it.copy(listenBrainzToken = tokenInput.trim())
+                                }
+                            }
+                            activePicker = ActivePicker.NONE
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { activePicker = ActivePicker.NONE }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
 
         ActivePicker.NONE -> Unit
     }
