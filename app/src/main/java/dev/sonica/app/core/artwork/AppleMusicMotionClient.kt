@@ -45,8 +45,8 @@ class AppleMusicMotionClient(
     companion object {
         private val HIT_TTL_MS = TimeUnit.DAYS.toMillis(14)
         private val MISS_TTL_MS = TimeUnit.DAYS.toMillis(3)
-        private val SCRIPT_SRC_REGEX = Regex("""src="(/assets/index[^"]+\.js)"""")
-        private val JWT_REGEX = Regex("""eyJh[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+""")
+        private val SCRIPT_SRC_REGEX = Regex("""(/assets/index[^"']+\.js)""")
+        private val JWT_REGEX = Regex("""eyJ[a-zA-Z0-9_-]{20,}\.[a-zA-Z0-9_-]{20,}\.[a-zA-Z0-9_-]{20,}""")
     }
 
     private val tokenMutex = Mutex()
@@ -79,13 +79,23 @@ class AppleMusicMotionClient(
             return@withContext MotionArtworkUrls(null, null)
         }
 
+        var shouldCache = true
         val resolved = runCatching {
             val match = findBestItunesAlbum(artist, album) ?: return@runCatching MotionArtworkUrls(null, null)
             val storefront = mapCountryToStorefront(match.country)
+            val token = getOrFetchWebToken(forceRefresh = false)
+            if (token == null) {
+                shouldCache = false
+                return@runCatching MotionArtworkUrls(null, null)
+            }
             fetchEditorialVideo(storefront, match.collectionId)
+        }.onFailure {
+            shouldCache = false
         }.getOrDefault(MotionArtworkUrls(null, null))
 
-        cacheDb.put(cacheKey, resolved, now)
+        if (shouldCache) {
+            cacheDb.put(cacheKey, resolved, now)
+        }
         resolved
     }
 
@@ -171,8 +181,10 @@ class AppleMusicMotionClient(
         }.getOrDefault("")
 
         val scriptPath = SCRIPT_SRC_REGEX.find(html)?.groupValues?.getOrNull(1) ?: return@withLock null
+        val jsUrl = if (scriptPath.startsWith("http")) scriptPath else "https://music.apple.com$scriptPath"
         val jsReq = Request.Builder()
-            .url("https://music.apple.com$scriptPath")
+            .url(jsUrl)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 17) AppleWebKit/537.36 Chrome/135.0 Mobile Safari/537.36")
             .get()
             .build()
 

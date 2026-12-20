@@ -18,7 +18,7 @@ data class CachedMotionArtwork(
 )
 
 class MotionArtworkCacheDb(context: Context) :
-    SQLiteOpenHelper(context, "sonica_motion_art.db", null, 1) {
+    SQLiteOpenHelper(context, "sonica_motion_art.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(

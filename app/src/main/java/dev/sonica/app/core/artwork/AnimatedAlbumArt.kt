@@ -1,6 +1,6 @@
 package dev.sonica.app.core.artwork
 
-import android.view.TextureView
+import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,15 +20,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import dev.sonica.app.R
 
 /**
  * Displays high-resolution static Plex album artwork and, when an Apple Music animated
  * HLS video stream is available and enabled, smoothly crossfades into a muted,
- * seamlessly looping motion cover.
+ * seamlessly looping, center-cropped motion cover.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -65,7 +68,11 @@ fun AnimatedAlbumArt(
                         volume = 0f
                         repeatMode = Player.REPEAT_MODE_ONE
                         playWhenReady = true
-                        setMediaItem(MediaItem.fromUri(motionHlsUrl))
+                        val mediaItem = MediaItem.Builder()
+                            .setUri(motionHlsUrl)
+                            .setMimeType(MimeTypes.APPLICATION_M3U8)
+                            .build()
+                        setMediaItem(mediaItem)
                         prepare()
                     }
             }
@@ -85,12 +92,14 @@ fun AnimatedAlbumArt(
 
             AndroidView(
                 factory = { ctx ->
-                    TextureView(ctx).also { tv ->
-                        videoPlayer.setVideoTextureView(tv)
+                    (LayoutInflater.from(ctx).inflate(R.layout.view_motion_player, null, false) as PlayerView).apply {
+                        player = videoPlayer
                     }
                 },
-                update = { tv ->
-                    videoPlayer.setVideoTextureView(tv)
+                update = { view ->
+                    if (view.player !== videoPlayer) {
+                        view.player = videoPlayer
+                    }
                 },
                 modifier = Modifier
                     .fillMaxSize()
