@@ -1,7 +1,9 @@
 package dev.sonica.app
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.sonica.app.core.data.PlaybackPreferences
 import dev.sonica.app.feature.auth.AuthScreen
 import dev.sonica.app.feature.auth.AuthViewModel
 import dev.sonica.app.feature.home.HomeScreen
@@ -47,11 +50,16 @@ import dev.sonica.app.ui.theme.SonicaTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
         val container = (application as SonicaApplication).container
 
         setContent {
-            SonicaTheme {
+            val prefs by container.sessionStore.playbackPreferencesFlow
+                .collectAsStateWithLifecycle(initialValue = PlaybackPreferences())
+            SonicaTheme(appTheme = prefs.appTheme) {
                 SonicaRoot(container = container)
             }
         }

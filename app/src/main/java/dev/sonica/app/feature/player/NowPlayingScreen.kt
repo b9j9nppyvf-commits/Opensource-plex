@@ -2,6 +2,7 @@ package dev.sonica.app.feature.player
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -44,11 +45,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -94,6 +97,11 @@ fun NowPlayingScreen(
         animationSpec = tween(700),
         label = "bg_dominant"
     )
+    val animatedSecondary by animateColorAsState(
+        targetValue = extras.colors.secondary,
+        animationSpec = tween(700),
+        label = "bg_secondary"
+    )
     val animatedAccent by animateColorAsState(
         targetValue = extras.colors.accent,
         animationSpec = tween(700),
@@ -102,16 +110,31 @@ fun NowPlayingScreen(
 
     val motionUrl = extras.motionArt.tallHlsUrl ?: extras.motionArt.squareHlsUrl
 
-    Box(modifier = Modifier.fillMaxSize().background(SonicaBg)) {
-        // UltraBlur ambient artwork backdrop
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF090A0E))) {
+        // Plexamp 5.0 4-Corner UltraBlur artwork backdrop
         AsyncImage(
             model = track.thumbUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(72.dp)
-                .alpha(0.42f)
+                .blur(84.dp)
+                .alpha(0.55f)
+        )
+        // Multi-stop UltraBlur color wash + contrast scrim for guaranteed white text legibility
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            animatedDominant.copy(alpha = 0.72f),
+                            animatedSecondary.copy(alpha = 0.58f),
+                            Color(0xFF090A0E).copy(alpha = 0.90f)
+                        )
+                    )
+                )
         )
         Box(
             modifier = Modifier
@@ -119,9 +142,9 @@ fun NowPlayingScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            animatedDominant.copy(alpha = 0.65f),
-                            SonicaBg.copy(alpha = 0.86f),
-                            SonicaBg
+                            Color.Black.copy(alpha = 0.22f),
+                            Color.Black.copy(alpha = 0.35f),
+                            Color.Black.copy(alpha = 0.72f)
                         )
                     )
                 )
@@ -225,13 +248,14 @@ fun NowPlayingScreen(
                         Text(
                             text = track.title,
                             style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${track.artist} — ${track.album}",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.75f),
+                            color = Color.White.copy(alpha = 0.80f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -265,13 +289,14 @@ fun NowPlayingScreen(
 
                 if (techBadge.isNotBlank()) {
                     Surface(
-                        color = Color.White.copy(alpha = 0.10f),
+                        color = Color.White.copy(alpha = 0.13f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text(
                             text = techBadge,
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.92f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -388,6 +413,7 @@ fun NowPlayingScreen(
                 )
             }
         }
+    }
     }
 
     if (extras.showEq) {
@@ -510,7 +536,11 @@ private fun ActionPill(
 ) {
     Surface(
         onClick = onClick,
-        color = if (active) accent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f),
+        color = if (active) accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (active) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f)
+        ),
         shape = RoundedCornerShape(999.dp)
     ) {
         Row(
@@ -524,7 +554,7 @@ private fun ActionPill(
                 tint = if (active) accent else Color.White,
                 modifier = Modifier.size(16.dp)
             )
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1)
         }
     }
 }

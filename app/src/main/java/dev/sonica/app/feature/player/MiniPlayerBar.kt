@@ -1,5 +1,6 @@
 package dev.sonica.app.feature.player
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,7 +49,8 @@ fun MiniPlayerBar(
     }
 
     Surface(
-        color = SonicaSurfaceVariant,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
         shape = RoundedCornerShape(18.dp),
         tonalElevation = 6.dp,
         modifier = modifier
@@ -98,7 +101,8 @@ fun MiniPlayerBar(
             }
             LinearProgressIndicator(
                 progress = { progress },
-                color = SonicaAmber,
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = Color.White.copy(alpha = 0.10f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)

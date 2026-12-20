@@ -2,7 +2,6 @@ package dev.sonica.app.core.artwork
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
 import androidx.compose.ui.graphics.Color
 import androidx.palette.graphics.Palette
 import coil3.ImageLoader
@@ -14,9 +13,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class DynamicArtworkColors(
-    val dominant: Color = Color(0xFF1A1D29),
-    val accent: Color = Color(0xFFF5A623),
-    val darkSurface: Color = Color(0xFF0E1017)
+    val dominant: Color = Color(0xFF1F1B2E),
+    val secondary: Color = Color(0xFF162230),
+    val accent: Color = Color(0xFFE5A00D),
+    val darkSurface: Color = Color(0xFF0B0C10)
 )
 
 object PaletteExtractor {
@@ -42,16 +42,20 @@ object PaletteExtractor {
         val palette = Palette.from(bitmap).generate()
         val dominantInt = palette.getDarkVibrantColor(
             palette.getDarkMutedColor(
-                palette.getDominantColor(0xFF1A1D29.toInt())
+                palette.getDominantColor(0xFF1F1B2E.toInt())
             )
         )
-        val accentInt = palette.getVibrantColor(
-            palette.getLightVibrantColor(0xFFF5A623.toInt())
+        val secondaryInt = palette.getMutedColor(
+            palette.getDarkMutedColor(0xFF162230.toInt())
         )
-        val darkInt = palette.getDarkMutedColor(0xFF0E1017.toInt())
+        val accentInt = palette.getLightVibrantColor(
+            palette.getVibrantColor(0xFFE5A00D.toInt())
+        )
+        val darkInt = palette.getDarkMutedColor(0xFF0B0C10.toInt())
 
         DynamicArtworkColors(
             dominant = Color(dominantInt),
+            secondary = Color(secondaryInt),
             accent = Color(accentInt),
             darkSurface = Color(darkInt)
         )

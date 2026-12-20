@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sonica.app.AppContainer
+import dev.sonica.app.core.data.AppTheme
 import dev.sonica.app.core.data.GuestDjMode
 import dev.sonica.app.core.data.LoudnessMode
 import dev.sonica.app.core.data.PlaybackPreferences
@@ -63,7 +65,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class ActivePicker {
-    NONE, WIFI_QUALITY, CELLULAR_QUALITY, DOWNLOAD_QUALITY, PRECACHE, LOUDNESS, GUEST_DJ, EQUALIZER
+    NONE, WIFI_QUALITY, CELLULAR_QUALITY, DOWNLOAD_QUALITY, PRECACHE, LOUDNESS, GUEST_DJ, EQUALIZER, THEME
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -189,9 +191,16 @@ fun SettingsScreen(
             }
         }
 
-        // Artwork
+        // Appearance & Artwork
         item {
-            SettingsGroup(title = "Artwork") {
+            SettingsGroup(title = "Appearance & Artwork") {
+                SettingsValueRow(
+                    icon = Icons.Rounded.Palette,
+                    title = "Theme",
+                    value = prefs.appTheme.label,
+                    onClick = { activePicker = ActivePicker.THEME }
+                )
+                SettingsDivider()
                 SettingsSwitchRow(
                     icon = Icons.Rounded.Movie,
                     title = "Animated Album Art",
@@ -373,6 +382,17 @@ fun SettingsScreen(
             onDismiss = { activePicker = ActivePicker.NONE }
         )
 
+        ActivePicker.THEME -> OptionPickerSheet(
+            title = "App Theme",
+            options = AppTheme.entries.map { Triple(it, it.label, it.subtitle) },
+            selected = prefs.appTheme,
+            onSelect = { theme ->
+                scope.launch { container.sessionStore.updatePlaybackPreferences { it.copy(appTheme = theme) } }
+                activePicker = ActivePicker.NONE
+            },
+            onDismiss = { activePicker = ActivePicker.NONE }
+        )
+
         ActivePicker.NONE -> Unit
     }
 }
@@ -386,12 +406,12 @@ private fun SettingsGroup(
         Text(
             text = title.uppercase(),
             style = MaterialTheme.typography.labelMedium,
-            color = SonicaAmber,
+            color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
         Surface(
-            color = SonicaSurface,
+            color = MaterialTheme.colorScheme.surfaceContainer,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -426,7 +446,7 @@ private fun SettingsValueRow(
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(value, style = MaterialTheme.typography.labelMedium, color = SonicaAmber)
+            Text(value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
         Icon(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight,

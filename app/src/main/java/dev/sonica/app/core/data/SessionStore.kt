@@ -20,6 +20,14 @@ enum class LoudnessMode {
     TRACK, ALBUM, OFF
 }
 
+enum class AppTheme(val label: String, val subtitle: String) {
+    PLEXAMP_DARK("Plexamp 5.0 Dark", "Obsidian glass with Plex Gold accents"),
+    OLED_BLACK("High Contrast OLED", "Pure black surfaces with crisp borders"),
+    MOONLIGHT("Moonlight", "Deep midnight indigo with lunar blue accents"),
+    BUBBLE_GUM("Bubble Gum", "Velvet plum with vibrant pink accents"),
+    SUNSET("Sunset", "Warm charcoal with coral-amber accents")
+}
+
 enum class GuestDjMode(val label: String, val subtitle: String) {
     OFF("Off", "Play queue as-is"),
     STRETCH("DJ Stretch", "Sonic Adventure bridges between every pair of tracks"),
@@ -54,7 +62,8 @@ data class PlaybackPreferences(
     val eqEnabled: Boolean = false,
     val eqPreampDb: Float = 0f,
     val eqPresetName: String = "Flat",
-    val eqBandGainsDb: List<Float> = List(10) { 0f }
+    val eqBandGainsDb: List<Float> = List(10) { 0f },
+    val appTheme: AppTheme = AppTheme.PLEXAMP_DARK
 )
 
 class SessionStore(private val context: Context) {
@@ -86,6 +95,7 @@ class SessionStore(private val context: Context) {
         val EQ_PREAMP_DB = floatPreferencesKey("eq_preamp_db")
         val EQ_PRESET_NAME = stringPreferencesKey("eq_preset_name")
         val EQ_BANDS_CSV = stringPreferencesKey("eq_bands_csv")
+        val APP_THEME = stringPreferencesKey("app_theme")
     }
 
     val sessionFlow: Flow<UserSession> = context.dataStore.data.map { prefs ->
@@ -132,6 +142,8 @@ class SessionStore(private val context: Context) {
             ?.mapNotNull { it.toFloatOrNull() }
             ?.takeIf { it.size == 10 }
             ?: List(10) { 0f }
+        val theme = prefs[Keys.APP_THEME]?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() }
+            ?: AppTheme.PLEXAMP_DARK
 
         PlaybackPreferences(
             loudnessMode = mode,
@@ -146,7 +158,8 @@ class SessionStore(private val context: Context) {
             eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
             eqPreampDb = prefs[Keys.EQ_PREAMP_DB] ?: 0f,
             eqPresetName = prefs[Keys.EQ_PRESET_NAME] ?: "Flat",
-            eqBandGainsDb = bands
+            eqBandGainsDb = bands,
+            appTheme = theme
         )
     }
 
@@ -199,6 +212,7 @@ class SessionStore(private val context: Context) {
             prefs[Keys.EQ_PREAMP_DB] = updated.eqPreampDb
             prefs[Keys.EQ_PRESET_NAME] = updated.eqPresetName
             prefs[Keys.EQ_BANDS_CSV] = updated.eqBandGainsDb.joinToString(",")
+            prefs[Keys.APP_THEME] = updated.appTheme.name
         }
     }
 
