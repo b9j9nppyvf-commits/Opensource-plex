@@ -192,7 +192,24 @@ fun NowPlayingScreen(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
+
+            extras.statusBanner?.let { msg ->
+                Surface(
+                    color = animatedAccent.copy(alpha = 0.24f),
+                    border = BorderStroke(1.dp, animatedAccent.copy(alpha = 0.60f)),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
 
             // Main Hero: Swipeable Animated Album Art OR Synced Lyrics
             var swipeAccum by remember { mutableFloatStateOf(0f) }
@@ -406,8 +423,8 @@ fun NowPlayingScreen(
                 )
                 ActionPill(
                     icon = Icons.Rounded.AutoAwesome,
-                    label = "Radio",
-                    active = false,
+                    label = if (extras.isRadioLoading) "Loading…" else "Radio",
+                    active = extras.isRadioLoading,
                     accent = animatedAccent,
                     onClick = viewModel::startSonicRadio
                 )

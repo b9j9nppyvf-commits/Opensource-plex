@@ -11,6 +11,7 @@ import dev.sonica.app.core.audio.PlaybackUiState
 import dev.sonica.app.core.data.GuestDjMode
 import dev.sonica.app.core.data.PlaybackPreferences
 import dev.sonica.app.core.plex.model.LyricsDocument
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,7 +33,9 @@ data class NowPlayingExtrasState(
     val showLyrics: Boolean = false,
     val showQueue: Boolean = false,
     val showEq: Boolean = false,
-    val showGuestDj: Boolean = false
+    val showGuestDj: Boolean = false,
+    val isRadioLoading: Boolean = false,
+    val statusBanner: String? = null
 )
 
 class NowPlayingViewModel(private val container: AppContainer) : ViewModel() {
@@ -137,6 +140,71 @@ class NowPlayingViewModel(private val container: AppContainer) : ViewModel() {
     fun setGuestDjMode(mode: GuestDjMode) {
         viewModelScope.launch {
             container.sessionStore.updatePlaybackPreferences { it.copy(guestDjMode = mode) }
+            if (mode == GuestDjMode.OFF) {
+                showStatusBanner("Guest DJ turned off")
+                return@launch
+            }
+            val state = playbackState.value
+            val current = state.currentTrack ?: return@launch
+            val session = container.sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            showStatusBanner("${mode.label}: building queue…")
+
+            val nextTrack = state.queue.getOrNull(state.currentIndex + 1)
+            val existingKeys = state.queue.map { it.ratingKey }.toSet()
+            val picks = container.guestDjEngine.generateInsertions(
+                mode = mode,
+                server = server,
+                clientIdentifier = session.clientIdentifier,
+                currentTrack = current,
+                nextTrack = nextTrack,
+                existingQueueKeys = existingKeys
+            )
+            if (picks.isNotEmpty()) {
+                container.playbackController.insertAfterCurrent(picks)
+                showStatusBanner("${mode.label}: +${picks.size} tracks added to Up Next")
+            } else {
+                showStatusBanner("${mode.label} active (no new tracks found)")
+            }
+        }
+    }
+
+    fun startSonicRadio() {
+        val state = playbackState.value
+        val current = state.currentTrack ?: return
+        if (_extras.value.isRadioLoading) return
+
+        viewModelScope.launch {
+            _extras.update { it.copy(isRadioLoading = true) }
+            runCatching {
+                val session = container.sessionStore.sessionFlow.first()
+                val server = session.server ?: throw IllegalStateException("No Plex server connected")
+                val existingKeys = state.queue.map { it.ratingKey }.toSet()
+                val radioTracks = container.plexMediaClient.getSonicRadioTracks(
+                    server = server,
+                    clientIdentifier = session.clientIdentifier,
+                    seedTrack = current,
+                    limit = 25
+                ).filterNot { it.ratingKey in existingKeys }
+
+                if (radioTracks.isNotEmpty()) {
+                    container.playbackController.insertAfterCurrent(radioTracks)
+                    showStatusBanner("Sonic Radio: +${radioTracks.size} tracks queued")
+                } else {
+                    showStatusBanner("No similar tracks found for Radio")
+                }
+            }.onFailure { err ->
+                showStatusBanner("Radio failed: ${err.message ?: "error"}")
+            }
+            _extras.update { it.copy(isRadioLoading = false) }
+        }
+    }
+
+    private fun showStatusBanner(message: String) {
+        viewModelScope.launch {
+            _extras.update { it.copy(statusBanner = message) }
+            delay(3_000L)
+            _extras.update { if (it.statusBanner == message) it.copy(statusBanner = null) else it }
         }
     }
 
@@ -184,5 +252,4 @@ class NowPlayingViewModel(private val container: AppContainer) : ViewModel() {
     fun toggleShuffle() = container.playbackController.toggleShuffle()
     fun cycleRepeatMode() = container.playbackController.cycleRepeatMode()
     fun jumpToQueueIndex(index: Int) = container.playbackController.jumpToQueueIndex(index)
-    fun startSonicRadio() = container.playbackController.triggerSonicRadioForCurrent()
 }

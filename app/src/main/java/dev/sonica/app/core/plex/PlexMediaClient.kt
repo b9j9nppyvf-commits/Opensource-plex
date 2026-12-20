@@ -124,8 +124,20 @@ class PlexMediaClient(
         artistRatingKey: String,
         limit: Int = 10
     ): List<MusicTrack> {
-        val path = "/library/sections/${server.sectionId}/all?type=10&artist.id=$artistRatingKey&sort=ratingCount:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=$limit"
-        return getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
+        val ranked = runCatching {
+            val path = "/library/sections/${server.sectionId}/all?type=10&artist.id=$artistRatingKey&sort=ratingCount:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=$limit"
+            getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
+        }.getOrDefault(emptyList())
+        if (ranked.isNotEmpty()) return ranked
+
+        return runCatching {
+            val leaves = getContainer(server, clientIdentifier, "/library/metadata/$artistRatingKey/allLeaves")
+                .mediaContainer.metadata
+                .sortedByDescending { it.viewCount ?: 0 }
+                .take(limit)
+                .mapNotNull { it.toTrack(server) }
+            leaves
+        }.getOrDefault(emptyList())
     }
 
     suspend fun getMostPlayedTracks(
@@ -253,7 +265,7 @@ class PlexMediaClient(
         clientIdentifier: String,
         trackRatingKey: String,
         limit: Int = 25,
-        maxDistance: Double = 0.35,
+        maxDistance: Double = 0.50,
         excludeParentId: String? = null,
         excludeGrandparentId: String? = null
     ): List<MusicTrack> {
@@ -263,7 +275,44 @@ class PlexMediaClient(
             if (!excludeGrandparentId.isNullOrBlank()) append("&excludeGrandparentID=$excludeGrandparentId")
         }
         val path = "/library/metadata/$trackRatingKey/nearest?$params"
-        return getContainer(server, clientIdentifier, path).mediaContainer.metadata.mapNotNull { it.toTrack(server) }
+        return getContainer(server, clientIdentifier, path).mediaContainer.metadata
+            .mapNotNull { it.toTrack(server) }
+            .filterNot { it.ratingKey == trackRatingKey }
+    }
+
+    /**
+     * Multi-stage Sonic Radio resolver:
+     * 1. Tight sonic neighbors (`/nearest?maxDistance=0.55`)
+     * 2. Wider sonic neighbors (`/nearest?maxDistance=0.95`)
+     * 3. Server-side Plex Track Radio (`/playQueues?continuous=1`)
+     * 4. Artist catalog fallback (`/allLeaves`)
+     */
+    suspend fun getSonicRadioTracks(
+        server: PlexServerConfig,
+        clientIdentifier: String,
+        seedTrack: MusicTrack,
+        limit: Int = 25
+    ): List<MusicTrack> {
+        val tight = runCatching {
+            getSonicallySimilarTracks(server, clientIdentifier, seedTrack.ratingKey, limit = limit, maxDistance = 0.55)
+        }.getOrDefault(emptyList())
+        if (tight.isNotEmpty()) return tight
+
+        val wide = runCatching {
+            getSonicallySimilarTracks(server, clientIdentifier, seedTrack.ratingKey, limit = limit, maxDistance = 0.95)
+        }.getOrDefault(emptyList())
+        if (wide.isNotEmpty()) return wide
+
+        val playQueue = runCatching {
+            startStationOrRadio(server, clientIdentifier, "/library/metadata/${seedTrack.ratingKey}", degreesOfSeparation = 2)
+                .filterNot { it.ratingKey == seedTrack.ratingKey }
+                .take(limit)
+        }.getOrDefault(emptyList())
+        if (playQueue.isNotEmpty()) return playQueue
+
+        val artistKey = seedTrack.artistRatingKey ?: return emptyList()
+        return getArtistTopTracks(server, clientIdentifier, artistKey, limit = limit)
+            .filterNot { it.ratingKey == seedTrack.ratingKey }
     }
 
     suspend fun getSonicallySimilarAlbums(

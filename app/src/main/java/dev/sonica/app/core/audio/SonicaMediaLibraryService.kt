@@ -145,7 +145,6 @@ class SonicaMediaLibraryService : MediaLibraryService() {
         // Observe playback preferences (EQ, loudness mode, Sweet Fades, Guest DJ)
         serviceScope.launch {
             container.sessionStore.playbackPreferencesFlow.collect { prefs ->
-                val djChanged = currentGuestDjMode != prefs.guestDjMode
                 currentLoudnessMode = prefs.loudnessMode
                 currentGuestDjMode = prefs.guestDjMode
                 sweetFadeController.enabled = prefs.sweetFadesEnabled
@@ -155,10 +154,6 @@ class SonicaMediaLibraryService : MediaLibraryService() {
                     bandGains = prefs.eqBandGainsDb
                 )
                 applyLoudnessForCurrentItem(player.currentMediaItem)
-                if (djChanged && prefs.guestDjMode != GuestDjMode.OFF) {
-                    lastDjProcessedMediaId = null
-                    runGuestDjIfEnabled(player.currentMediaItem)
-                }
             }
         }
 

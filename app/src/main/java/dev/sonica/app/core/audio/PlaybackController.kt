@@ -149,23 +149,31 @@ class PlaybackController(
         }
     }
 
-    fun playNext(track: MusicTrack) {
+    fun insertAfterCurrent(tracks: List<MusicTrack>) {
         val mc = controller ?: return
+        if (tracks.isEmpty()) return
         scope.launch {
             val session = sessionStore.sessionFlow.first()
             val server = session.server
             val prefs = sessionStore.playbackPreferencesFlow.first()
             val quality = if (motionArtClient.isOnWifi()) prefs.wifiQuality else prefs.cellularQuality
-            val localUri = offlineDownloadManager.resolveLocalUri(track.ratingKey)
-            val uri = localUri ?: if (server != null) {
-                PlexTranscoder.buildStreamUrl(server, session.clientIdentifier, track, quality)
-            } else {
-                track.streamUrl
+
+            val mediaItems = tracks.map { track ->
+                val localUri = offlineDownloadManager.resolveLocalUri(track.ratingKey)
+                val uri = localUri ?: if (server != null) {
+                    PlexTranscoder.buildStreamUrl(server, session.clientIdentifier, track, quality)
+                } else {
+                    track.streamUrl
+                }
+                MediaItemMapper.toMediaItem(track, uri)
             }
             val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
-            mc.addMediaItem(insertIndex, MediaItemMapper.toMediaItem(track, uri))
+            mc.addMediaItems(insertIndex, mediaItems)
+            syncState(mc)
         }
     }
+
+    fun playNext(track: MusicTrack) = insertAfterCurrent(listOf(track))
 
     fun jumpToQueueIndex(index: Int) {
         val mc = controller ?: return

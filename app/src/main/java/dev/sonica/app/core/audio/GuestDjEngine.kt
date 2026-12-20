@@ -6,15 +6,8 @@ import dev.sonica.app.core.plex.model.MusicTrack
 import dev.sonica.app.core.plex.model.PlexServerConfig
 
 /**
- * Full suite of 8 Plexamp-inspired Guest DJs powered by Plex Pass Sonic Analysis:
- * - DJ Stretch: Sonic Adventure bridges between consecutive queue tracks.
- * - DJ Freeze: Locks onto the current track's sonic neighborhood endlessly.
- * - DJ Doppelgänger: Interleaves close sonic twins from other artists.
- * - DJ Twofer: Adds a second popular track from the same artist.
- * - DJ Groupie: Picks a track from a sonically similar artist.
- * - DJ Sidekick: Picks a track from a sonically similar album.
- * - DJ Contender: Picks a top track from a sonically related artist.
- * - DJ Gemini: Pairs each track with a close sonic twin from a different album.
+ * Full suite of 8 Plexamp-inspired Guest DJs powered by Plex Pass Sonic Analysis.
+ * Uses progressive distance thresholds and fallbacks so every DJ reliably populates Up Next.
  */
 class GuestDjEngine(
     private val plexMediaClient: PlexMediaClient
@@ -27,45 +20,39 @@ class GuestDjEngine(
         nextTrack: MusicTrack?,
         existingQueueKeys: Set<String>
     ): List<MusicTrack> {
-        return when (mode) {
+        if (mode == GuestDjMode.OFF) return emptyList()
+
+        val picks: List<MusicTrack> = when (mode) {
             GuestDjMode.OFF -> emptyList()
 
             GuestDjMode.STRETCH -> {
-                if (nextTrack == null || nextTrack.ratingKey == currentTrack.ratingKey) return emptyList()
-                if (!currentTrack.albumRatingKey.isNullOrBlank() &&
-                    currentTrack.albumRatingKey == nextTrack.albumRatingKey &&
-                    currentTrack.trackNumber + 1 == nextTrack.trackNumber
-                ) {
-                    return emptyList()
-                }
-                val path = runCatching {
-                    plexMediaClient.computeSonicPath(
-                        server = server,
-                        clientIdentifier = clientIdentifier,
-                        startTrackKey = currentTrack.ratingKey,
-                        endTrackKey = nextTrack.ratingKey
-                    )
-                }.getOrDefault(emptyList())
+                if (nextTrack != null && nextTrack.ratingKey != currentTrack.ratingKey) {
+                    val path = runCatching {
+                        plexMediaClient.computeSonicPath(
+                            server = server,
+                            clientIdentifier = clientIdentifier,
+                            startTrackKey = currentTrack.ratingKey,
+                            endTrackKey = nextTrack.ratingKey
+                        )
+                    }.getOrDefault(emptyList())
 
-                path.filterNot {
-                    it.ratingKey == currentTrack.ratingKey ||
-                        it.ratingKey == nextTrack.ratingKey ||
-                        it.ratingKey in existingQueueKeys
-                }.take(3)
+                    path.filterNot {
+                        it.ratingKey == currentTrack.ratingKey ||
+                            it.ratingKey == nextTrack.ratingKey ||
+                            it.ratingKey in existingQueueKeys
+                    }.take(3)
+                } else {
+                    // Single track or end of queue: start a sonic journey from current track
+                    plexMediaClient.getSonicRadioTracks(server, clientIdentifier, currentTrack, limit = 10)
+                        .filterNot { it.ratingKey in existingQueueKeys }
+                        .take(5)
+                }
             }
 
             GuestDjMode.FREEZE -> {
-                val similar = runCatching {
-                    plexMediaClient.getSonicallySimilarTracks(
-                        server = server,
-                        clientIdentifier = clientIdentifier,
-                        trackRatingKey = currentTrack.ratingKey,
-                        limit = 18,
-                        maxDistance = 0.28
-                    )
-                }.getOrDefault(emptyList())
-
-                similar.filterNot { it.ratingKey in existingQueueKeys }.take(4)
+                plexMediaClient.getSonicRadioTracks(server, clientIdentifier, currentTrack, limit = 20)
+                    .filterNot { it.ratingKey in existingQueueKeys }
+                    .take(6)
             }
 
             GuestDjMode.DOPPELGANGER -> {
@@ -74,75 +61,87 @@ class GuestDjEngine(
                         server = server,
                         clientIdentifier = clientIdentifier,
                         trackRatingKey = currentTrack.ratingKey,
-                        limit = 10,
-                        maxDistance = 0.30,
+                        limit = 15,
+                        maxDistance = 0.65,
                         excludeGrandparentId = currentTrack.artistRatingKey
                     )
                 }.getOrDefault(emptyList())
 
-                twins.filterNot { it.ratingKey in existingQueueKeys }.take(1)
+                twins.filterNot { it.ratingKey in existingQueueKeys }.take(3)
             }
 
             GuestDjMode.TWOFER -> {
-                val artistKey = currentTrack.artistRatingKey ?: return emptyList()
-                val topTracks = runCatching {
-                    plexMediaClient.getArtistTopTracks(server, clientIdentifier, artistKey, limit = 12)
-                }.getOrDefault(emptyList())
-
-                topTracks
-                    .filterNot { it.ratingKey == currentTrack.ratingKey || it.ratingKey in existingQueueKeys }
-                    .take(1)
+                val artistKey = currentTrack.artistRatingKey
+                if (artistKey != null) {
+                    plexMediaClient.getArtistTopTracks(server, clientIdentifier, artistKey, limit = 15)
+                        .filterNot { it.ratingKey == currentTrack.ratingKey || it.ratingKey in existingQueueKeys }
+                        .take(2)
+                } else {
+                    emptyList()
+                }
             }
 
             GuestDjMode.GROUPIE -> {
-                val artistKey = currentTrack.artistRatingKey ?: return emptyList()
-                val similarArtists = runCatching {
-                    plexMediaClient.getSonicallySimilarArtists(server, clientIdentifier, artistKey, limit = 6)
-                }.getOrDefault(emptyList())
-
-                for (artist in similarArtists.shuffled()) {
-                    val tracks = runCatching {
-                        plexMediaClient.getArtistTopTracks(server, clientIdentifier, artist.ratingKey, limit = 6)
+                val artistKey = currentTrack.artistRatingKey
+                if (artistKey != null) {
+                    val similarArtists = runCatching {
+                        plexMediaClient.getSonicallySimilarArtists(server, clientIdentifier, artistKey, limit = 8, maxDistance = 0.70)
                     }.getOrDefault(emptyList())
-                    val pick = tracks.firstOrNull { it.ratingKey !in existingQueueKeys }
-                    if (pick != null) return listOf(pick)
+
+                    val result = mutableListOf<MusicTrack>()
+                    for (artist in similarArtists.shuffled()) {
+                        val tracks = plexMediaClient.getArtistTopTracks(server, clientIdentifier, artist.ratingKey, limit = 8)
+                        val pick = tracks.firstOrNull { it.ratingKey !in existingQueueKeys && result.none { r -> r.ratingKey == it.ratingKey } }
+                        if (pick != null) result += pick
+                        if (result.size >= 3) break
+                    }
+                    result
+                } else {
+                    emptyList()
                 }
-                emptyList()
             }
 
             GuestDjMode.SIDEKICK -> {
-                val albumKey = currentTrack.albumRatingKey ?: return emptyList()
-                val similarAlbums = runCatching {
-                    plexMediaClient.getSonicallySimilarAlbums(server, clientIdentifier, albumKey, limit = 6)
-                }.getOrDefault(emptyList())
-
-                for (album in similarAlbums.shuffled()) {
-                    val tracks = runCatching {
-                        plexMediaClient.getAlbumTracks(server, clientIdentifier, album.ratingKey)
+                val albumKey = currentTrack.albumRatingKey
+                if (albumKey != null) {
+                    val similarAlbums = runCatching {
+                        plexMediaClient.getSonicallySimilarAlbums(server, clientIdentifier, albumKey, limit = 8, maxDistance = 0.70)
                     }.getOrDefault(emptyList())
-                    val pick = tracks.shuffled().firstOrNull { it.ratingKey !in existingQueueKeys }
-                    if (pick != null) return listOf(pick)
+
+                    val result = mutableListOf<MusicTrack>()
+                    for (album in similarAlbums.shuffled()) {
+                        val tracks = runCatching {
+                            plexMediaClient.getAlbumTracks(server, clientIdentifier, album.ratingKey)
+                        }.getOrDefault(emptyList())
+                        val pick = tracks.shuffled().firstOrNull {
+                            it.ratingKey !in existingQueueKeys && result.none { r -> r.ratingKey == it.ratingKey }
+                        }
+                        if (pick != null) result += pick
+                        if (result.size >= 3) break
+                    }
+                    result
+                } else {
+                    emptyList()
                 }
-                emptyList()
             }
 
             GuestDjMode.CONTENDER -> {
-                val artistKey = currentTrack.artistRatingKey ?: return emptyList()
-                val similarArtists = runCatching {
-                    plexMediaClient.getSonicallySimilarArtists(server, clientIdentifier, artistKey, limit = 5)
-                }.getOrDefault(emptyList())
-
-                val picks = mutableListOf<MusicTrack>()
-                for (artist in similarArtists.take(2)) {
-                    val top = runCatching {
-                        plexMediaClient.getArtistTopTracks(server, clientIdentifier, artist.ratingKey, limit = 5)
+                val artistKey = currentTrack.artistRatingKey
+                if (artistKey != null) {
+                    val similarArtists = runCatching {
+                        plexMediaClient.getSonicallySimilarArtists(server, clientIdentifier, artistKey, limit = 6, maxDistance = 0.75)
                     }.getOrDefault(emptyList())
-                    val candidate = top.firstOrNull {
-                        it.ratingKey !in existingQueueKeys && picks.none { p -> p.ratingKey == it.ratingKey }
+
+                    val result = mutableListOf<MusicTrack>()
+                    for (artist in similarArtists.take(3)) {
+                        val top = plexMediaClient.getArtistTopTracks(server, clientIdentifier, artist.ratingKey, limit = 6)
+                        val pick = top.firstOrNull { it.ratingKey !in existingQueueKeys && result.none { r -> r.ratingKey == it.ratingKey } }
+                        if (pick != null) result += pick
                     }
-                    if (candidate != null) picks += candidate
+                    result
+                } else {
+                    emptyList()
                 }
-                picks
             }
 
             GuestDjMode.GEMINI -> {
@@ -151,14 +150,21 @@ class GuestDjEngine(
                         server = server,
                         clientIdentifier = clientIdentifier,
                         trackRatingKey = currentTrack.ratingKey,
-                        limit = 10,
-                        maxDistance = 0.28,
+                        limit = 15,
+                        maxDistance = 0.65,
                         excludeParentId = currentTrack.albumRatingKey
                     )
                 }.getOrDefault(emptyList())
 
-                twins.filterNot { it.ratingKey in existingQueueKeys }.take(1)
+                twins.filterNot { it.ratingKey in existingQueueKeys }.take(3)
             }
         }
+
+        if (picks.isNotEmpty()) return picks
+
+        // Universal fallback so an enabled Guest DJ always queues music
+        return plexMediaClient.getSonicRadioTracks(server, clientIdentifier, currentTrack, limit = 10)
+            .filterNot { it.ratingKey in existingQueueKeys }
+            .take(3)
     }
 }
