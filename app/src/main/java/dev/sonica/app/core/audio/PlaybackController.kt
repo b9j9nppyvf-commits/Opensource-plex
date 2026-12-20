@@ -108,10 +108,10 @@ class PlaybackController(
         val badge = when {
             currentUri == null -> null
             currentUri.startsWith("file://") -> "OFFLINE"
-            currentUri.contains("start.ogg") || currentUri.contains("start.m3u8") ->
-                if (bitrateParam != null) "OPUS ${bitrateParam}k TRANSCODE" else "OPUS TRANSCODE"
-            currentUri.contains("start.mp3") ->
-                if (bitrateParam != null) "MP3 ${bitrateParam}k TRANSCODE" else "MP3 TRANSCODE"
+            currentUri.contains("/transcode/universal/") && currentUri.contains("audioCodec%3Dopus") ->
+                if (bitrateParam != null) "OPUS ${bitrateParam}k HLS" else "OPUS HLS"
+            currentUri.contains("/transcode/universal/") ->
+                if (bitrateParam != null) "MP3 ${bitrateParam}k HLS" else "MP3 HLS"
             else -> "DIRECT PLAY"
         }
 

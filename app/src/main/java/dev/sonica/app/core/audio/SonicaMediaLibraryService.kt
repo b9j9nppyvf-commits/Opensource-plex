@@ -149,18 +149,17 @@ class SonicaMediaLibraryService : MediaLibraryService() {
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                // If an Opus transcode fails, retry as MP3 transcode first before falling back to Direct Play
+                // If fMP4 Opus HLS fails on an older PMS, retry as seekable MP3 HLS first, then Direct Play
                 val idx = player.currentMediaItemIndex
                 if (idx !in 0 until player.mediaItemCount) return
                 val currentItem = player.getMediaItemAt(idx)
                 val currentUri = currentItem.localConfiguration?.uri?.toString().orEmpty()
-                if (currentUri.contains("/transcode/universal/start.ogg")) {
-                    val mp3Uri = currentUri
-                        .replace("/transcode/universal/start.ogg", "/transcode/universal/start.mp3")
-                        .replace("container%3Dogg", "container%3Dmp3")
+                if (currentUri.contains("/transcode/universal/start.m3u8") && currentUri.contains("audioCodec%3Dopus")) {
+                    val mp3HlsUri = currentUri
+                        .replace("container%3Dmp4", "container%3Dmpegts")
                         .replace("audioCodec%3Dopus", "audioCodec%3Dmp3")
                     val track = MediaItemMapper.fromMediaItem(currentItem)
-                    player.replaceMediaItem(idx, MediaItemMapper.toMediaItem(track, mp3Uri))
+                    player.replaceMediaItem(idx, MediaItemMapper.toMediaItem(track, mp3HlsUri))
                     player.prepare()
                     player.play()
                 } else if (currentUri.contains("/transcode/universal/")) {

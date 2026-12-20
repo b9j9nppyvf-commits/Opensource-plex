@@ -27,7 +27,7 @@ enum class StreamQuality(
 
 object PlexTranscoder {
 
-    private fun buildQueryParams(
+    private fun buildHlsQueryParams(
         server: PlexServerConfig,
         clientIdentifier: String,
         track: MusicTrack,
@@ -37,18 +37,20 @@ object PlexTranscoder {
         val targetBitrate = quality.bitrateKbps ?: 192
         val targetCodec = quality.codec ?: "mp3"
         val isOpus = targetCodec == "opus"
-        val container = if (isOpus) "ogg" else "mp3"
+        // Plex Universal Transcoder uses fMP4 (mp4) segments for Opus HLS and mpegts for MP3 HLS
+        val container = if (isOpus) "mp4" else "mpegts"
 
         val encodedPath = URLEncoder.encode("/library/metadata/${track.ratingKey}", "UTF-8")
         val encodedToken = URLEncoder.encode(server.accessToken, "UTF-8")
         val encodedClientId = URLEncoder.encode(clientIdentifier, "UTF-8")
         val profileExtra = URLEncoder.encode(
-            "add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=$container&audioCodec=$targetCodec)",
+            "add-transcode-target(type=musicProfile&context=streaming&protocol=hls&container=$container&audioCodec=$targetCodec)",
             "UTF-8"
         )
 
         return "path=$encodedPath" +
-            "&protocol=http" +
+            "&protocol=hls" +
+            "&fastSeek=1" +
             "&mediaIndex=0" +
             "&partIndex=0" +
             "&musicBitrate=$targetBitrate" +
@@ -60,7 +62,7 @@ object PlexTranscoder {
             "&hasMDE=1" +
             "&session=$sessionId" +
             "&X-Plex-Product=Sonica" +
-            "&X-Plex-Version=0.2.6" +
+            "&X-Plex-Version=0.2.7" +
             "&X-Plex-Platform=Android" +
             "&X-Plex-Device=Android" +
             "&X-Plex-Client-Profile-Name=Android" +
@@ -70,8 +72,8 @@ object PlexTranscoder {
     }
 
     /**
-     * Builds the Plex `/music/:/transcode/universal/decision` URL used to register the transcode
-     * session with Plex Media Server before opening the audio stream.
+     * Builds the Plex `/music/:/transcode/universal/decision` URL to register the seekable HLS
+     * transcode session with Plex Media Server before opening `start.m3u8`.
      */
     fun buildDecisionUrl(
         server: PlexServerConfig,
@@ -81,15 +83,15 @@ object PlexTranscoder {
         sessionId: String
     ): String {
         val base = server.baseUrl.trimEnd('/')
-        val query = buildQueryParams(server, clientIdentifier, track, quality, sessionId)
+        val query = buildHlsQueryParams(server, clientIdentifier, track, quality, sessionId)
         return "$base/music/:/transcode/universal/decision?$query"
     }
 
     /**
      * Resolves the optimal Plex stream URL for [track] under [quality].
      * - `MAXIMUM` always direct-plays the original file.
-     * - Otherwise constructs a Plex Universal Transcoder progressive HTTP URL (`start.ogg` for Opus,
-     *   `start.mp3` for MP3) with all required `X-Plex-*` client/profile parameters.
+     * - Otherwise constructs a **seekable HLS** (`start.m3u8` + `fastSeek=1`) URL using
+     *   fMP4/Opus for Opus tiers and MPEG-TS/MP3 for MP3 tiers.
      */
     fun buildStreamUrl(
         server: PlexServerConfig,
@@ -105,20 +107,18 @@ object PlexTranscoder {
         val sourceCodec = track.audioProfile.codec?.lowercase()
         val isLossless = sourceCodec in setOf("flac", "alac", "wav", "pcm", "aiff", "dsd", "ape")
 
-        // Only skip transcoding if the file is already the SAME lossy codec at or below target bitrate
         if (!isLossless && sourceCodec == targetCodec && sourceBitrate != null && sourceBitrate in 1..targetBitrate) {
             return track.streamUrl
         }
 
         val base = server.baseUrl.trimEnd('/')
-        val endpoint = if (targetCodec == "opus") "start.ogg" else "start.mp3"
-        val query = buildQueryParams(server, clientIdentifier, track, quality, sessionId)
-        return "$base/music/:/transcode/universal/$endpoint?$query"
+        val query = buildHlsQueryParams(server, clientIdentifier, track, quality, sessionId)
+        return "$base/music/:/transcode/universal/start.m3u8?$query"
     }
 
     /**
      * Calls Plex `/music/:/transcode/universal/decision` first so PMS creates the transcode
-     * decision/session, then returns the matching `start.ogg` / `start.mp3` URL.
+     * decision/session, then returns the matching seekable `start.m3u8` URL.
      */
     suspend fun resolveAndPrepareStreamUrl(
         httpClient: OkHttpClient,
@@ -147,7 +147,7 @@ object PlexTranscoder {
     }
 
     /**
-     * Builds a progressive file URL suitable for offline downloads.
+     * Builds a progressive single-file HTTP URL suitable for offline downloads.
      */
     fun buildDownloadUrl(
         server: PlexServerConfig,
@@ -156,6 +156,33 @@ object PlexTranscoder {
         quality: StreamQuality
     ): String {
         if (quality == StreamQuality.MAXIMUM) return track.streamUrl
-        return buildStreamUrl(server, clientIdentifier, track, quality)
+        val targetBitrate = quality.bitrateKbps ?: 192
+        val base = server.baseUrl.trimEnd('/')
+        val encodedPath = URLEncoder.encode("/library/metadata/${track.ratingKey}", "UTF-8")
+        val encodedToken = URLEncoder.encode(server.accessToken, "UTF-8")
+        val encodedClientId = URLEncoder.encode(clientIdentifier, "UTF-8")
+        val profileExtra = URLEncoder.encode(
+            "add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)",
+            "UTF-8"
+        )
+        return "$base/music/:/transcode/universal/start.mp3" +
+            "?path=$encodedPath" +
+            "&protocol=http" +
+            "&mediaIndex=0" +
+            "&partIndex=0" +
+            "&musicBitrate=$targetBitrate" +
+            "&maxAudioBitrate=$targetBitrate" +
+            "&directPlay=0" +
+            "&directStream=0" +
+            "&hasMDE=1" +
+            "&session=${UUID.randomUUID()}" +
+            "&X-Plex-Product=Sonica" +
+            "&X-Plex-Version=0.2.7" +
+            "&X-Plex-Platform=Android" +
+            "&X-Plex-Device=Android" +
+            "&X-Plex-Client-Profile-Name=Android" +
+            "&X-Plex-Client-Profile-Extra=$profileExtra" +
+            "&X-Plex-Client-Identifier=$encodedClientId" +
+            "&X-Plex-Token=$encodedToken"
     }
 }

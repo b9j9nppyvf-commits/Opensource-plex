@@ -54,26 +54,34 @@ class PlexTranscoderTest {
     fun buildStreamUrl_transcodesMp3ToOpusWhenCodecDiffers() {
         val t = track("mp3", 128)
         val url = PlexTranscoder.buildStreamUrl(server, "client-1", t, StreamQuality.OPUS_128, sessionId = "s1")
-        assertTrue(url.contains("/music/:/transcode/universal/start.ogg"))
+        assertTrue(url.contains("/music/:/transcode/universal/start.m3u8"))
+        assertTrue(url.contains("audioCodec%3Dopus"))
+        assertTrue(url.contains("container%3Dmp4"))
     }
 
     @Test
-    fun buildStreamUrl_transcodesFlacToOpusHttpOgg() {
+    fun buildStreamUrl_transcodesFlacToOpusSeekableHls() {
         val t = track("flac", 1100)
         val url = PlexTranscoder.buildStreamUrl(server, "client-1", t, StreamQuality.OPUS_128, sessionId = "s1")
-        assertTrue(url.contains("/music/:/transcode/universal/start.ogg"))
-        assertTrue(url.contains("protocol=http"))
+        assertTrue(url.contains("/music/:/transcode/universal/start.m3u8"))
+        assertTrue(url.contains("protocol=hls"))
+        assertTrue(url.contains("fastSeek=1"))
         assertTrue(url.contains("musicBitrate=128"))
+        assertTrue(url.contains("container%3Dmp4"))
         assertTrue(url.contains("audioCodec%3Dopus"))
         assertTrue(url.contains("X-Plex-Platform=Android"))
         assertTrue(url.contains("X-Plex-Product=Sonica"))
     }
 
     @Test
-    fun buildStreamUrl_transcodesFlacToMp3Progressive() {
+    fun buildStreamUrl_transcodesFlacToMp3SeekableHls() {
         val t = track("flac", 1100)
         val url = PlexTranscoder.buildStreamUrl(server, "client-1", t, StreamQuality.MP3_320, sessionId = "s1")
-        assertTrue(url.contains("/music/:/transcode/universal/start.mp3"))
+        assertTrue(url.contains("/music/:/transcode/universal/start.m3u8"))
+        assertTrue(url.contains("protocol=hls"))
+        assertTrue(url.contains("fastSeek=1"))
         assertTrue(url.contains("musicBitrate=320"))
+        assertTrue(url.contains("container%3Dmpegts"))
+        assertTrue(url.contains("audioCodec%3Dmp3"))
     }
 }
