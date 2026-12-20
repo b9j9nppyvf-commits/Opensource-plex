@@ -281,11 +281,12 @@ class PlexMediaClient(
     }
 
     /**
-     * Multi-stage Sonic Radio resolver:
-     * 1. Tight sonic neighbors (`/nearest?maxDistance=0.55`)
-     * 2. Wider sonic neighbors (`/nearest?maxDistance=0.95`)
-     * 3. Server-side Plex Track Radio (`/playQueues?continuous=1`)
-     * 4. Artist catalog fallback (`/allLeaves`)
+     * Plexamp-style multi-stage Sonic Radio resolver with strict artist diversity:
+     * 1. Sonic neighbors excluding same artist (`/nearest?excludeGrandparentID=...&maxDistance=0.65`)
+     * 2. Wider sonic neighbors excluding same artist (`maxDistance=1.0`)
+     * 3. Tracks from sonically similar artists (`/library/metadata/{artistKey}/nearest`)
+     * 4. Random library radio fallback (`/library/sections/{id}/all?type=10&sort=random`)
+     * Finally interleaves & shuffles across artists so the same artist never repeats back-to-back.
      */
     suspend fun getSonicRadioTracks(
         server: PlexServerConfig,
@@ -293,26 +294,119 @@ class PlexMediaClient(
         seedTrack: MusicTrack,
         limit: Int = 25
     ): List<MusicTrack> {
-        val tight = runCatching {
-            getSonicallySimilarTracks(server, clientIdentifier, seedTrack.ratingKey, limit = limit, maxDistance = 0.55)
-        }.getOrDefault(emptyList())
-        if (tight.isNotEmpty()) return tight
+        val pool = mutableListOf<MusicTrack>()
+        val seen = mutableSetOf(seedTrack.ratingKey)
 
-        val wide = runCatching {
-            getSonicallySimilarTracks(server, clientIdentifier, seedTrack.ratingKey, limit = limit, maxDistance = 0.95)
-        }.getOrDefault(emptyList())
-        if (wide.isNotEmpty()) return wide
+        fun addUnique(items: List<MusicTrack>) {
+            for (t in items) {
+                if (seen.add(t.ratingKey)) pool += t
+            }
+        }
 
-        val playQueue = runCatching {
-            startStationOrRadio(server, clientIdentifier, "/library/metadata/${seedTrack.ratingKey}", degreesOfSeparation = 2)
-                .filterNot { it.ratingKey == seedTrack.ratingKey }
-                .take(limit)
+        // 1. Sonically similar tracks from OTHER artists
+        val tightOtherArtists = runCatching {
+            getSonicallySimilarTracks(
+                server = server,
+                clientIdentifier = clientIdentifier,
+                trackRatingKey = seedTrack.ratingKey,
+                limit = limit * 2,
+                maxDistance = 0.65,
+                excludeParentId = seedTrack.albumRatingKey,
+                excludeGrandparentId = seedTrack.artistRatingKey
+            )
         }.getOrDefault(emptyList())
-        if (playQueue.isNotEmpty()) return playQueue
+        addUnique(tightOtherArtists)
 
-        val artistKey = seedTrack.artistRatingKey ?: return emptyList()
-        return getArtistTopTracks(server, clientIdentifier, artistKey, limit = limit)
-            .filterNot { it.ratingKey == seedTrack.ratingKey }
+        // 2. Wider sonic neighborhood from OTHER artists if pool is still small
+        if (pool.size < limit) {
+            val wideOtherArtists = runCatching {
+                getSonicallySimilarTracks(
+                    server = server,
+                    clientIdentifier = clientIdentifier,
+                    trackRatingKey = seedTrack.ratingKey,
+                    limit = limit * 2,
+                    maxDistance = 1.0,
+                    excludeGrandparentId = seedTrack.artistRatingKey
+                )
+            }.getOrDefault(emptyList())
+            addUnique(wideOtherArtists)
+        }
+
+        // 3. Tracks from sonically similar artists
+        if (pool.size < limit && !seedTrack.artistRatingKey.isNullOrBlank()) {
+            val simArtists = runCatching {
+                getSonicallySimilarArtists(
+                    server = server,
+                    clientIdentifier = clientIdentifier,
+                    artistRatingKey = seedTrack.artistRatingKey,
+                    limit = 10,
+                    maxDistance = 0.90
+                )
+            }.getOrDefault(emptyList())
+
+            for (artist in simArtists.shuffled().take(8)) {
+                val tracks = getArtistTopTracks(server, clientIdentifier, artist.ratingKey, limit = 4)
+                addUnique(tracks.shuffled().take(2))
+                if (pool.size >= limit * 2) break
+            }
+        }
+
+        // 4. Random library radio fallback (never lock onto a single artist)
+        if (pool.size < limit) {
+            val randomLib = runCatching {
+                val path = "/library/sections/${server.sectionId}/all?type=10&sort=random&X-Plex-Container-Start=0&X-Plex-Container-Size=${limit * 2}"
+                getContainer(server, clientIdentifier, path).mediaContainer.metadata
+                    .mapNotNull { it.toTrack(server) }
+                    .filterNot { it.artistRatingKey == seedTrack.artistRatingKey }
+            }.getOrDefault(emptyList())
+            addUnique(randomLib)
+        }
+
+        return diversifyAndShuffleByArtist(
+            tracks = pool,
+            seedArtistKey = seedTrack.artistRatingKey,
+            limit = limit
+        )
+    }
+
+    companion object {
+        /**
+         * Shuffles tracks and interleaves by artist (round-robin) so Radio never plays
+         * back-to-back tracks from the same artist when multiple artists are available.
+         */
+        fun diversifyAndShuffleByArtist(
+            tracks: List<MusicTrack>,
+            seedArtistKey: String?,
+            limit: Int
+        ): List<MusicTrack> {
+            if (tracks.isEmpty()) return emptyList()
+            val byArtist = tracks
+                .groupBy { it.artistRatingKey ?: it.artist.lowercase() }
+                .mapValues { (_, list) -> list.shuffled().toMutableList() }
+                .toMutableMap()
+
+            // Deprioritize seed artist to the back if present
+            val artistOrder = byArtist.keys
+                .shuffled()
+                .sortedBy { if (seedArtistKey != null && it == seedArtistKey) 1 else 0 }
+                .toMutableList()
+
+            val result = mutableListOf<MusicTrack>()
+            while (result.size < limit && artistOrder.isNotEmpty()) {
+                val iter = artistOrder.iterator()
+                while (iter.hasNext() && result.size < limit) {
+                    val artistKey = iter.next()
+                    val bucket = byArtist[artistKey]
+                    if (bucket.isNullOrEmpty()) {
+                        iter.remove()
+                    } else {
+                        result += bucket.removeAt(0)
+                        if (bucket.isEmpty()) iter.remove()
+                    }
+                }
+            }
+            return result
+        }
     }
 
     suspend fun getSonicallySimilarAlbums(
