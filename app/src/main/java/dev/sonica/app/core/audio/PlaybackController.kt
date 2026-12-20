@@ -1,0 +1,174 @@
+package dev.sonica.app.core.audio
+
+import android.content.ComponentName
+import android.content.Context
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.MoreExecutors
+import dev.sonica.app.core.plex.model.MusicTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class PlaybackUiState(
+    val currentTrack: MusicTrack? = null,
+    val queue: List<MusicTrack> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF
+)
+
+class PlaybackController(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _state = MutableStateFlow(PlaybackUiState())
+    val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    private var controller: MediaController? = null
+
+    init {
+        val token = SessionToken(appContext, ComponentName(appContext, SonicaMediaLibraryService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        future.addListener({
+            val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
+            controller = mc
+            attachListener(mc)
+            syncState(mc)
+            startPositionTicker()
+        }, MoreExecutors.directExecutor())
+    }
+
+    private fun attachListener(mc: MediaController) {
+        mc.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                syncState(mc)
+            }
+        })
+    }
+
+    private fun startPositionTicker() {
+        scope.launch {
+            while (isActive) {
+                delay(250L)
+                val mc = controller ?: continue
+                if (mc.isPlaying) {
+                    _state.update {
+                        it.copy(
+                            positionMs = mc.currentPosition.coerceAtLeast(0L),
+                            durationMs = mc.duration.takeIf { d -> d > 0L } ?: it.durationMs
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncState(mc: MediaController) {
+        val count = mc.mediaItemCount
+        val queue = buildList(count) {
+            for (i in 0 until count) {
+                add(MediaItemMapper.fromMediaItem(mc.getMediaItemAt(i)))
+            }
+        }
+        val currentIdx = mc.currentMediaItemIndex.takeIf { it in queue.indices } ?: -1
+        val currentTrack = queue.getOrNull(currentIdx)
+        val duration = mc.duration.takeIf { it > 0L } ?: currentTrack?.durationMs ?: 0L
+
+        _state.value = PlaybackUiState(
+            currentTrack = currentTrack,
+            queue = queue,
+            currentIndex = currentIdx,
+            isPlaying = mc.isPlaying,
+            isBuffering = mc.playbackState == Player.STATE_BUFFERING,
+            positionMs = mc.currentPosition.coerceAtLeast(0L),
+            durationMs = duration,
+            shuffleEnabled = mc.shuffleModeEnabled,
+            repeatMode = mc.repeatMode
+        )
+    }
+
+    fun playTracks(tracks: List<MusicTrack>, startIndex: Int = 0) {
+        val mc = controller ?: return
+        if (tracks.isEmpty()) return
+        val mediaItems = tracks.map(MediaItemMapper::toMediaItem)
+        val safeIndex = startIndex.coerceIn(0, mediaItems.lastIndex)
+        mc.setMediaItems(mediaItems, safeIndex, 0L)
+        mc.prepare()
+        mc.play()
+    }
+
+    fun playNext(track: MusicTrack) {
+        val mc = controller ?: return
+        val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
+        mc.addMediaItem(insertIndex, MediaItemMapper.toMediaItem(track))
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val mc = controller ?: return
+        if (index in 0 until mc.mediaItemCount) {
+            mc.seekTo(index, 0L)
+            mc.play()
+        }
+    }
+
+    fun togglePlayPause() {
+        val mc = controller ?: return
+        if (mc.isPlaying) mc.pause() else mc.play()
+    }
+
+    fun skipNext() {
+        controller?.seekToNextMediaItem()
+    }
+
+    fun skipPrevious() {
+        val mc = controller ?: return
+        if (mc.currentPosition > 3_000L) {
+            mc.seekTo(0L)
+        } else {
+            mc.seekToPreviousMediaItem()
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        controller?.seekTo(positionMs.coerceAtLeast(0L))
+        _state.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+    }
+
+    fun toggleShuffle() {
+        val mc = controller ?: return
+        mc.shuffleModeEnabled = !mc.shuffleModeEnabled
+    }
+
+    fun cycleRepeatMode() {
+        val mc = controller ?: return
+        mc.repeatMode = when (mc.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun triggerSonicRadioForCurrent() {
+        controller?.sendCustomCommand(
+            SessionCommand(SonicaMediaLibraryService.CMD_SONIC_RADIO, Bundle.EMPTY),
+            Bundle.EMPTY
+        )
+    }
+}

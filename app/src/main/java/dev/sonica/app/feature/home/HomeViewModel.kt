@@ -1,0 +1,89 @@
+package dev.sonica.app.feature.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.sonica.app.AppContainer
+import dev.sonica.app.core.plex.model.MusicAlbum
+import dev.sonica.app.core.plex.model.MusicTrack
+import dev.sonica.app.core.plex.model.SonicStation
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class HomeUiState(
+    val serverName: String = "",
+    val recentAlbums: List<MusicAlbum> = emptyList(),
+    val stations: List<SonicStation> = emptyList(),
+    val recentTracks: List<MusicTrack> = emptyList(),
+    val isLoading: Boolean = true,
+    val error: String? = null
+)
+
+class HomeViewModel(private val container: AppContainer) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HomeUiState())
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            runCatching {
+                val session = container.sessionStore.sessionFlow.first()
+                val server = session.server ?: throw IllegalStateException("No Plex server selected")
+                val clientId = session.clientIdentifier
+
+                coroutineScope {
+                    val albumsDef = async {
+                        runCatching { container.plexMediaClient.getRecentlyAddedAlbums(server, clientId, 20) }
+                            .getOrDefault(emptyList())
+                    }
+                    val stationsDef = async {
+                        runCatching { container.plexMediaClient.getStations(server, clientId) }
+                            .getOrDefault(emptyList())
+                    }
+                    val tracksDef = async {
+                        runCatching { container.plexMediaClient.getRecentlyPlayedTracks(server, clientId, 15) }
+                            .getOrDefault(emptyList())
+                    }
+                    _uiState.value = HomeUiState(
+                        serverName = server.name,
+                        recentAlbums = albumsDef.await(),
+                        stations = stationsDef.await(),
+                        recentTracks = tracksDef.await(),
+                        isLoading = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isLoading = false, error = err.message) }
+            }
+        }
+    }
+
+    fun playStation(station: SonicStation) {
+        viewModelScope.launch {
+            val session = container.sessionStore.sessionFlow.first()
+            val server = session.server ?: return@launch
+            runCatching {
+                val tracks = container.plexMediaClient.startStationOrRadio(
+                    server = server,
+                    clientIdentifier = session.clientIdentifier,
+                    keyOrUri = station.key
+                )
+                container.playbackController.playTracks(tracks, 0)
+            }
+        }
+    }
+
+    fun playTracks(tracks: List<MusicTrack>, startIndex: Int) {
+        container.playbackController.playTracks(tracks, startIndex)
+    }
+}
